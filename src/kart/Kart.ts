@@ -29,7 +29,6 @@ export interface TrackQuery {
 export interface KartOptions {
   id: number;
   name: string;
-  color: number;
 }
 
 export interface KartRenderState {
@@ -49,7 +48,6 @@ export interface KartRenderState {
 export class Kart {
   readonly id: number;
   readonly name: string;
-  readonly color: number;
 
   x = 0;
   y = 0;
@@ -84,7 +82,6 @@ export class Kart {
   constructor(options: KartOptions) {
     this.id = options.id;
     this.name = options.name;
-    this.color = options.color;
   }
 
   /** Grant (or extend) a boost, e.g. countdown start boost or mini-turbo. */

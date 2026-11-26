@@ -23,7 +23,7 @@ const NEUTRAL: KartInput = { throttle: 0, steer: 0, drift: false, useItem: false
 function kartOnStartLine(): { kart: Kart; track: ReturnType<typeof makeTrack> } {
   const track = makeTrack();
   const grid = track.spline.gridPosition(0, 1);
-  const kart = new Kart({ id: 0, name: 'P', color: 0xff0000 });
+  const kart = new Kart({ id: 0, name: 'P' });
   kart.resetTo(grid.x, grid.y, grid.z, grid.heading);
   return { kart, track };
 }

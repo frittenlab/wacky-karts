@@ -235,6 +235,7 @@ Big position display ("3rd"), lap counter "Lap 2/3", race timer, item slot, mini
 
 ### 4.9 Rendering and camera
 
+- **Layering rule:** all rendering code lives in `src/render/` and `src/track/TrackBuilder.ts`. Game logic must not depend on how things look, so a later graphics milestone can swap the graphics without touching `race/`, `kart/` or `items/`.
 - Chase camera behind and above the kart with smooth follow (lerp). The field of view widens slightly during a boost. `Q` shows a rear view.
 - Low-poly look: flat-shaded primitives, one directional light with shadows on the player kart only, fog for depth.
 - Performance target: a steady 60 fps on an integrated GPU at 1080p. Use instanced meshes for repeated decoration.

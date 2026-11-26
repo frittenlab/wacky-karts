@@ -2,6 +2,31 @@
 
 Format: one line of context, one line of decision.
 
+## M4 (post-commit) - Rendering layering rule (PLAN.md §4.9)
+
+- **Context:** New rule in §4.9: rendering code lives in `render/` and
+  `track/TrackBuilder.ts`; `race/`, `kart/`, `items/` must stay
+  look-free so graphics can be swapped later. The M1-M4 audit found three
+  violations: `Kart.color` (look data in a logic module), all render
+  orchestration (models, sparks, camera, FOV boost, shadow target) inside
+  `core/Game.ts`, and the pause overlay built with `document.createElement`
+  in `Game.ts`.
+  **Decision:** `Kart` carries only simulation state (`{ id, name }`);
+  kart body colours live in CONFIG (`player.color` + `ai.roster`) and are
+  passed by `Game` (the composition root) to `render/` and `ui/` as a
+  parallel array. Rendering orchestration moved to
+  `render/raceView.ts` (`RaceView`: Renderer + ChaseCamera + per-kart
+  visuals, read-only over simulation state). The pause overlay moved to
+  `ui/pause.ts`.
+
+- **Context:** The render layer must read simulation state, but not the
+  other way round; a seam was needed so `render/` never reaches into
+  kart internals beyond public state.
+  **Decision:** `Kart.renderState(alpha)` (interpolated snapshot) and the
+  `TrackQuery` interface are the sanctioned seams: render/ui depend on
+  logic, never the reverse. `Game.ts` remains the only module allowed to
+  import from all three layers (composition root).
+
 ## M4 - Drift and AI
 
 - **Context:** Drift needed its own key after Space became accelerate (M3);

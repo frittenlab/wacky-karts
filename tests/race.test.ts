@@ -24,7 +24,7 @@ const FULL: KartInput = { throttle: 1, steer: 0, drift: false, useItem: false };
 
 function makeKartOnGrid(track: ReturnType<typeof makeTrack>): Kart {
   const grid = track.spline.gridPosition(0, 1);
-  const kart = new Kart({ id: 0, name: 'P', color: 0xff0000 });
+  const kart = new Kart({ id: 0, name: 'P' });
   kart.resetTo(grid.x, grid.y, grid.z, grid.heading);
   return kart;
 }

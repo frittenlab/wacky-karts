@@ -64,6 +64,12 @@ export const CONFIG = {
     speedLoss: 0.12,
   },
 
+  player: {
+    name: 'Player',
+    /** Player kart body colour. Look data: consumed by render/ and ui/ only. */
+    color: 0xe0503c,
+  },
+
   ai: {
     count: 7,
     /** Roster: original names and colours (§4.6). */

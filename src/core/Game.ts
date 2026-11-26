@@ -3,11 +3,7 @@ import { Kart } from '../kart/Kart';
 import { PlayerController } from '../kart/PlayerController';
 import { AIController } from '../kart/AIController';
 import type { KartController, KartInput } from '../kart/Kart';
-import { Renderer } from '../render/Renderer';
-import { ChaseCamera } from '../render/ChaseCamera';
-import { createKartModel } from '../render/kartModel';
-import { DriftSparks } from '../render/sparks';
-import { buildTrack } from '../render/TrackBuilder';
+import { RaceView } from '../render/raceView';
 import { Spline } from '../track/spline';
 import { SplineTrackQuery } from '../track/TrackQuery';
 import { testOval } from '../track/tracks/testOval';
@@ -15,6 +11,7 @@ import { Rng } from './rng';
 import { Race } from '../race/Race';
 import { Hud } from '../ui/hud';
 import { ResultsScreen } from '../ui/results';
+import { PauseOverlay } from '../ui/pause';
 import { CONFIG } from '../config';
 
 /**
@@ -23,34 +20,32 @@ import { CONFIG } from '../config';
  *
  * M4: solo race against 7 AI opponents on the test oval. Menus, the Grand
  * Prix flow, items and the other tracks arrive in M5/M6.
+ *
+ * This class is the composition root: it wires simulation (kart/, race/),
+ * rendering (render/raceView) and UI (ui/) together, but contains no
+ * rendering code itself (PLAN.md §4.9 layering rule).
  */
 
 export type GameState = 'menu' | 'loading' | 'countdown' | 'racing' | 'paused' | 'results';
 
-const PLAYER_COLOR = 0xe0503c;
 /** Base RNG seed for AI behaviour; +1 per race keeps runs varied but
  *  still deterministic. */
 const AI_SEED_BASE = 0x5eed;
 
-interface KartVisual {
-  model: ReturnType<typeof createKartModel>;
-  sparks: DriftSparks;
-}
-
 export class Game {
   private state: GameState = 'countdown';
-  private readonly renderer: Renderer;
+  private readonly view: RaceView;
   private readonly input = new Input();
   private readonly trackQuery: SplineTrackQuery;
   private readonly spline: Spline;
-  private readonly chaseCamera: ChaseCamera;
   private readonly hud: Hud;
   private readonly results: ResultsScreen;
-  private readonly pauseOverlay: HTMLElement;
+  private readonly pause: PauseOverlay;
 
   /** Player first, then the AI roster; grid slots come from the track. */
   private readonly karts: readonly Kart[];
-  private readonly visuals: readonly KartVisual[];
+  /** Kart body colours, parallel to `karts` (look data for render/ and ui/). */
+  private readonly colors: readonly number[];
   private controllers: readonly KartController[];
   private race: Race;
   private raceCount = 0;
@@ -67,46 +62,30 @@ export class Game {
     this.spline = new Spline(def.points);
     this.trackQuery = new SplineTrackQuery(def, this.spline);
 
-    this.renderer = new Renderer(container);
-    this.renderer.setTheme(def.theme);
-    this.renderer.add(buildTrack(def, this.spline));
+    this.view = new RaceView(container);
+    this.view.loadTrack(def, this.spline);
 
     // --- Karts: the player plus the AI roster on the 8-slot grid ---------
     const totalSlots = 1 + CONFIG.ai.count;
     const playerSlot = CONFIG.ai.playerGridSlot;
     this.karts = [
-      new Kart({ id: 0, name: 'Player', color: PLAYER_COLOR }),
-      ...CONFIG.ai.roster.map((r, i) => new Kart({ id: i + 1, name: r.name, color: r.color })),
+      new Kart({ id: 0, name: CONFIG.player.name }),
+      ...CONFIG.ai.roster.map((r, i) => new Kart({ id: i + 1, name: r.name })),
     ];
-    this.visuals = this.karts.map((kart) => {
-      const visual: KartVisual = {
-        model: createKartModel(kart.color),
-        sparks: new DriftSparks(),
-      };
-      this.renderer.add(visual.model.group);
-      this.renderer.add(visual.sparks.object);
-      return visual;
-    });
+    this.colors = [CONFIG.player.color, ...CONFIG.ai.roster.map((r) => r.color)];
+    for (const color of this.colors) this.view.addKart(color);
     this.placeKartsOnGrid(playerSlot, totalSlots);
 
     this.controllers = [];
     this.race = this.createRace();
     this.createControllers();
 
-    this.chaseCamera = new ChaseCamera(this.renderer.camera);
-    this.chaseCamera.snapBehind(this.player.renderState(1));
+    this.view.snapBehind(this.player.renderState(1));
 
     this.hud = new Hud(container);
     this.hud.setTrackPath(this.spline.samples.map((s) => s.pos));
     this.results = new ResultsScreen(container);
-
-    this.pauseOverlay = document.createElement('div');
-    this.pauseOverlay.className = 'pause-overlay hidden';
-    const pauseTitle = document.createElement('div');
-    pauseTitle.className = 'pause-title';
-    pauseTitle.textContent = 'PAUSED';
-    this.pauseOverlay.appendChild(pauseTitle);
-    container.appendChild(this.pauseOverlay);
+    this.pause = new PauseOverlay(container);
 
     this.input.attach();
     window.addEventListener('blur', this.onBlur);
@@ -173,31 +152,8 @@ export class Game {
 
   /** Render one frame. */
   render(alpha: number, frameDt: number): void {
-    for (let i = 0; i < this.karts.length; i++) {
-      const kart = this.karts[i]!;
-      const visual = this.visuals[i]!;
-      const s = kart.renderState(alpha);
-      visual.model.group.position.set(s.x, s.y, s.z);
-      visual.model.group.rotation.y = s.heading;
-      visual.model.setSteer(s.steerAngle);
-      visual.model.spinWheels(kart.speed * frameDt);
-      visual.sparks.update(frameDt, s, kart.drifting, kart.driftLevel);
-    }
-
-    const s = this.player.renderState(alpha);
-    this.renderer.updateShadowTarget(s.x, s.z);
-    this.chaseCamera.update(frameDt, s, this.input.isDown('lookBack'));
-
-    // FOV widens slightly during a boost (PLAN.md §4.9).
-    const targetFov = this.player.boosting
-      ? CONFIG.renderer.fovDeg * CONFIG.camera.boostFovMul
-      : CONFIG.renderer.fovDeg;
-    const camera = this.renderer.camera;
-    camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-8 * frameDt));
-    camera.updateProjectionMatrix();
-
+    this.view.render(this.karts, this.player, alpha, frameDt, this.input.isDown('lookBack'));
     if (this.state !== 'results') this.updateHud();
-    this.renderer.render();
   }
 
   dispose(): void {
@@ -205,9 +161,8 @@ export class Game {
     this.input.detach();
     this.hud.dispose();
     this.results.dispose();
-    this.pauseOverlay.remove();
-    for (const visual of this.visuals) visual.sparks.dispose();
-    this.renderer.dispose();
+    this.pause.dispose();
+    this.view.dispose();
   }
 
   private isPaused(): boolean {
@@ -264,7 +219,7 @@ export class Game {
     this.createControllers();
     this.results.hide();
     this.state = 'countdown';
-    this.chaseCamera.snapBehind(this.player.renderState(1));
+    this.view.snapBehind(this.player.renderState(1));
     console.info('[game] state -> countdown (restart)');
   }
 
@@ -295,10 +250,10 @@ export class Game {
       countdown: this.race.countdownDisplay(),
       finalLap: state.tracker.onFinalLap,
       wrongWay: this.race.wrongWay(state),
-      karts: this.karts.map((kart) => ({
+      karts: this.karts.map((kart, i) => ({
         x: kart.x,
         z: kart.z,
-        color: kart.color,
+        color: this.colors[i]!,
         isPlayer: kart === this.player,
       })),
       drifting: this.player.drifting,
@@ -316,7 +271,7 @@ export class Game {
       this.state = this.prePauseState;
     }
     this.input.clear();
-    this.pauseOverlay.classList.toggle('hidden', !paused);
+    this.pause.setVisible(paused);
     console.info(`[game] ${paused ? 'paused' : 'resumed'}`);
   }
 

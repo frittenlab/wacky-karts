@@ -24,8 +24,8 @@ describe('kart-vs-kart collision (PLAN.md §4.2)', () => {
   it('pushes two overlapping karts apart and slows both', () => {
     const track = makeTrack();
     const p = track.spline.getPointAt(0.25);
-    const a = new Kart({ id: 0, name: 'A', color: 0xff0000 });
-    const b = new Kart({ id: 1, name: 'B', color: 0x00ff00 });
+    const a = new Kart({ id: 0, name: 'A' });
+    const b = new Kart({ id: 1, name: 'B' });
     a.resetTo(p.pos.x - 0.6, p.pos.y, p.pos.z, 0);
     b.resetTo(p.pos.x + 0.6, p.pos.y, p.pos.z, 0);
     a.speed = 20;
@@ -51,8 +51,8 @@ describe('kart-vs-kart collision (PLAN.md §4.2)', () => {
   it('leaves karts alone when they are further apart than the diameter', () => {
     const track = makeTrack();
     const p = track.spline.getPointAt(0.25);
-    const a = new Kart({ id: 0, name: 'A', color: 0xff0000 });
-    const b = new Kart({ id: 1, name: 'B', color: 0x00ff00 });
+    const a = new Kart({ id: 0, name: 'A' });
+    const b = new Kart({ id: 1, name: 'B' });
     const gap = CONFIG.collision.radius * 2 + 1;
     a.resetTo(p.pos.x - gap / 2, p.pos.y, p.pos.z, 0);
     b.resetTo(p.pos.x + gap / 2, p.pos.y, p.pos.z, 0);

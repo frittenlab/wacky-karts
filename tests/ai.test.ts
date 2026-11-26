@@ -44,7 +44,7 @@ describe('AIController', () => {
   it('waits out its start delay before applying throttle', () => {
     const track = makeTrack();
     const grid = track.spline.gridPosition(0, 1);
-    const kart = new Kart({ id: 1, name: 'AI', color: 0x123456 });
+    const kart = new Kart({ id: 1, name: 'AI' });
     kart.resetTo(grid.x, grid.y, grid.z, grid.heading);
     const ai = new AIController({
       kart,
@@ -71,9 +71,9 @@ describe('AIController', () => {
   it('an 8-kart race with 7 AI finishes with everyone completing the laps', () => {
     const track = makeTrack();
     const totalSlots = 1 + CONFIG.ai.count;
-    const karts: Kart[] = [new Kart({ id: 0, name: 'P0', color: 0xffffff })];
+    const karts: Kart[] = [new Kart({ id: 0, name: 'P0' })];
     for (let i = 0; i < CONFIG.ai.count; i++) {
-      karts.push(new Kart({ id: i + 1, name: `AI${i}`, color: 0x111111 * (i + 1) }));
+      karts.push(new Kart({ id: i + 1, name: `AI${i}` }));
     }
     const gridT: number[] = [];
     for (let slot = 0; slot < totalSlots; slot++) {
