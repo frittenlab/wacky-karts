@@ -59,7 +59,7 @@ describe('Race', () => {
     const track = makeTrack();
     const kart = makeKartOnGrid(track);
     const gridT = track.spline.gridPosition(0, 1).t;
-    const race = new Race([kart], 3, gridT);
+    const race = new Race([kart], 3, [gridT]);
 
     expect(race.phase).toBe('countdown');
     // Hold throttle from the start: the press is early, so no start boost,
@@ -87,7 +87,7 @@ describe('Race', () => {
 
     // Press during the window (from "2" onwards): boost at GO.
     const kartLate = makeKartOnGrid(track);
-    const raceLate = new Race([kartLate], 3, track.spline.gridPosition(0, 1).t);
+    const raceLate = new Race([kartLate], 3, [track.spline.gridPosition(0, 1).t]);
     // Idle through the first 1.2 s of the countdown (window opens at 1 s).
     for (let i = 0; i < Math.ceil(1.2 / DT); i++) raceLate.update(DT, [kartLate], [NEUTRAL], track);
     // Press and hold accelerate inside the window.
@@ -98,7 +98,7 @@ describe('Race', () => {
 
     // Press before the window ("3") and hold through GO: no boost.
     const kartEarly = makeKartOnGrid(track);
-    const raceEarly = new Race([kartEarly], 3, track.spline.gridPosition(0, 1).t);
+    const raceEarly = new Race([kartEarly], 3, [track.spline.gridPosition(0, 1).t]);
     while (raceEarly.phase === 'countdown') raceEarly.update(DT, [kartEarly], [FULL], track);
     expect(raceEarly.phase).toBe('racing');
     expect(kartEarly.boosting).toBe(false);
@@ -107,7 +107,7 @@ describe('Race', () => {
   it('shows the countdown numbers 3, 2, 1 in order', () => {
     const track = makeTrack();
     const kart = makeKartOnGrid(track);
-    const race = new Race([kart], 3, track.spline.gridPosition(0, 1).t);
+    const race = new Race([kart], 3, [track.spline.gridPosition(0, 1).t]);
     expect(race.countdownDisplay()).toBe(3);
     for (let i = 0; i < 60; i++) race.update(DT, [kart], [NEUTRAL], track);
     expect(race.countdownDisplay()).toBe(2);
@@ -119,7 +119,10 @@ describe('Race', () => {
     const track = makeTrack();
     const kartA = makeKartOnGrid(track);
     const kartB = makeKartOnGrid(track);
-    const race = new Race([kartA, kartB], 3, track.spline.gridPosition(0, 1).t);
+    const race = new Race([kartA, kartB], 3, [
+      track.spline.gridPosition(0, 1).t,
+      track.spline.gridPosition(0, 1).t,
+    ]);
     // Nudge kartA forward on the track.
     const p = track.spline.getPointAt(0.1);
     kartA.resetTo(p.pos.x, p.pos.y, p.pos.z, Math.atan2(p.tangent.x, p.tangent.z));
@@ -135,7 +138,7 @@ describe('Race', () => {
   it('does nothing once finished', () => {
     const track = makeTrack();
     const kart = makeKartOnGrid(track);
-    const race = new Race([kart], 1, track.spline.gridPosition(0, 1).t);
+    const race = new Race([kart], 1, [track.spline.gridPosition(0, 1).t]);
     runSoloRace(track, kart, race, 60 * 60);
     expect(race.phase).toBe('finished');
     const time = race.time;

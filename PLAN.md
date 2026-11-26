@@ -365,7 +365,7 @@ Performance pass (60 fps target, instancing), tuning (AI difficulty, item balanc
 - [x] M1 Project skeleton
 - [x] M2 Drivable kart
 - [x] M3 Race logic
-- [ ] M4 Drift and AI
+- [x] M4 Drift and AI
 - [ ] M5 Items
 - [ ] M6 Tracks, menus, Grand Prix
 - [ ] M7 Container and Helm

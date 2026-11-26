@@ -2,6 +2,48 @@
 
 Format: one line of context, one line of decision.
 
+## M4 - Drift and AI
+
+- **Context:** Drift needed its own key after Space became accelerate (M3);
+  Ctrl was rejected because Ctrl+W closes the tab.
+  **Decision:** Shift (both `ShiftLeft`/`ShiftRight`) maps to `drift`;
+  use-item is `E` only (overrides PLAN.md §4.1, user preference).
+
+- **Context:** Mini-turbo charge thresholds compared with `>=` let
+  60 ticks of 1/60 s fall a fraction below the whole-second threshold
+  (float accumulation), the same epsilon class as the M3 countdown.
+  **Decision:** `DriftCharge.level` compares against
+  `threshold - 1e-9`; tests use exact tick counts.
+
+- **Context:** The drift starts on the tick the key/steer/speed conditions
+  are met, so charge accumulates from the following tick.
+  **Decision:** Tests are written in ticks (`holdTicks`), not seconds, to
+  avoid off-by-one expectations at thresholds.
+
+- **Context:** `LapTracker.progress` started at 0 for every kart regardless
+  of grid slot, so pre-race standings were tie-broken by array order and
+  the player showed "1st"/"8th" instead of their grid position.
+  **Decision:** `progress` is now line-relative: seeded via
+  `circularDelta(0, initialT)` (negative behind the line, 0 at the line).
+  Grid-order standings are now correct before GO; rubber-banding only uses
+  progress differences, so it is unaffected.
+
+- **Context:** AI needs a per-kart delayed throttle at the start, but only
+  presses inside the start-boost window count (same rule as the player).
+  **Decision:** Each AI draws a start delay from the seeded RNG in
+  [0.4, 2.6) s; delays >= 1 s arm the start boost, earlier ones do not.
+
+- **Context:** AI restart needs a fresh internal clock (start delay,
+  wobble phase) but must stay deterministic.
+  **Decision:** Controllers are recreated on restart with
+  `Rng(AI_SEED_BASE + raceCount)`: varied between races, reproducible
+  within one.
+
+- **Context:** DriftCharge lives in `Kart` and reads CONFIG directly, but
+  unit tests want exact, hand-picked thresholds.
+  **Decision:** Thresholds and boost durations are constructor arguments;
+  `Kart` passes the CONFIG values, tests pass round numbers.
+
 ## M3 - Race logic
 
 - **Context:** User preference: Space should accelerate so the arrow keys

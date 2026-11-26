@@ -3,6 +3,7 @@
  * banners (GO! / FINAL LAP / WRONG WAY) and the minimap. Plain DOM + one 2D
  * canvas, no framework. All values are pushed in via update().
  */
+import { CONFIG } from '../config';
 
 export interface HudKartDot {
   x: number;
@@ -22,6 +23,12 @@ export interface HudState {
   finalLap: boolean;
   wrongWay: boolean;
   karts: readonly HudKartDot[];
+  /** Drift state of the player kart, for the spark-colour indicator (§4.8). */
+  drifting: boolean;
+  /** Mini-turbo level reached so far (0-3). */
+  driftLevel: number;
+  /** Charge progress towards level 3, in [0, 1]. */
+  driftCharge: number;
 }
 
 function ordinal(n: number): string {
@@ -61,6 +68,8 @@ export class Hud {
   private readonly timerEl: HTMLElement;
   private readonly countdownEl: HTMLElement;
   private readonly bannerEl: HTMLElement;
+  private readonly driftEl: HTMLElement;
+  private readonly driftPips: readonly HTMLElement[];
   private readonly minimap: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
 
@@ -78,6 +87,7 @@ export class Hud {
       <div class="hud-position"></div>
       <div class="hud-countdown" hidden></div>
       <div class="hud-banner" hidden></div>
+      <div class="hud-drift" hidden><span class="pip"></span><span class="pip"></span><span class="pip"></span></div>
       <canvas class="hud-minimap" width="200" height="200"></canvas>
     `;
     container.appendChild(this.root);
@@ -87,6 +97,8 @@ export class Hud {
     this.timerEl = this.require('.hud-timer');
     this.countdownEl = this.require('.hud-countdown');
     this.bannerEl = this.require('.hud-banner');
+    this.driftEl = this.require('.hud-drift');
+    this.driftPips = Array.from(this.driftEl.querySelectorAll<HTMLElement>('.pip'));
     const minimap = this.root.querySelector<HTMLCanvasElement>('.hud-minimap');
     if (!minimap) throw new Error('Hud: minimap canvas missing');
     this.minimap = minimap;
@@ -142,6 +154,21 @@ export class Hud {
       this.bannerEl.hidden = banner === '';
       this.bannerEl.textContent = banner;
       this.bannerEl.classList.toggle('wrong-way', banner === 'WRONG WAY');
+    }
+
+    // Drift spark indicator: three pips that light up with the charge and
+    // take the mini-turbo level colours (§4.8).
+    this.driftEl.hidden = !state.drifting;
+    if (state.drifting) {
+      const thresholds = CONFIG.drift.levelChargeSec;
+      this.driftPips.forEach((pip, i) => {
+        const threshold = thresholds[i] ?? 0;
+        const lit = state.driftCharge * thresholds[thresholds.length - 1]! >= threshold;
+        pip.classList.toggle('lit', lit);
+        const color = `#${(CONFIG.drift.sparkColors[i] ?? 0xffffff).toString(16).padStart(6, '0')}`;
+        pip.style.backgroundColor = lit ? color : '';
+        pip.style.color = lit ? color : '';
+      });
     }
 
     this.drawMinimap(state.karts);

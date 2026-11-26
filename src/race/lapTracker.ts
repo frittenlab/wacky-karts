@@ -50,9 +50,11 @@ export class LapTracker {
   finished = false;
 
   /**
-   * Accumulated forward arc progress in laps. Increases while driving
-   * forward, decreases while reversing - unlike `lap + t` it never jumps
-   * when the kart reverses across the start line.
+   * Forward arc progress in laps, relative to the start line: negative while
+   * behind the line (grid slots), 0 at the line, +1 per lap completed.
+   * Increases while driving forward, decreases while reversing - unlike
+   * `lap + t` it never jumps when the kart reverses across the start line,
+   * and it makes grid-order standings correct before the race starts.
    */
   progress = 0;
 
@@ -69,6 +71,8 @@ export class LapTracker {
     this.checkpointCount = checkpointCount;
     this.lastT = initialT;
     this.prevU = mod1(initialT);
+    // Line-relative seed: a kart at t=0.97 is 0.03 behind the line.
+    this.progress = circularDelta(0, initialT);
   }
 
   /** Lap number for HUD display, 1-based and clamped to [1, totalLaps]. */

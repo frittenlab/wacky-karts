@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import { clamp, damp, lerp, lerpAngle } from '../core/math';
 import type { NearestPoint } from '../track/spline';
+import { DriftCharge } from './drift';
 
 /** Per-tick control input for one kart, produced by a controller. */
 export interface KartInput {
@@ -10,6 +11,8 @@ export interface KartInput {
   steer: number;
   drift: boolean;
   useItem: boolean;
+  /** Max-speed scale for this tick (AI rubber-banding); default 1. */
+  speedScale?: number;
 }
 
 /** Anything that can drive a kart: the player or an AI (M4). */
@@ -63,6 +66,13 @@ export class Kart {
   airborne = false;
   /** Remaining boost time (s); boosted karts exceed normal top speed. */
   private boostTimer = 0;
+  /** Drift + mini-turbo charge state (PLAN.md §4.2). */
+  private readonly drift = new DriftCharge(
+    CONFIG.drift.levelChargeSec,
+    CONFIG.drift.levelBoostSec,
+    CONFIG.drift.minSpeedRatio,
+    CONFIG.drift.minSteer,
+  );
 
   /** Hint for the nearest-point query; updated every tick. */
   private nearestIndex = 0;
@@ -86,6 +96,26 @@ export class Kart {
     return this.boostTimer > 0;
   }
 
+  /** True while a drift is being held. */
+  get drifting(): boolean {
+    return this.drift.active;
+  }
+
+  /** Current mini-turbo level (0-3); sparks appear from level 1. */
+  get driftLevel(): number {
+    return this.drift.level;
+  }
+
+  /** Locked drift direction: +1 right, -1 left, 0 not drifting. */
+  get driftDirection(): number {
+    return this.drift.direction;
+  }
+
+  /** Charge progress towards level 3, in [0, 1]. */
+  get driftCharge(): number {
+    return this.drift.chargeFraction;
+  }
+
   /** Place the kart (e.g. on the start grid) without interpolating. */
   resetTo(x: number, y: number, z: number, heading: number): void {
     this.x = x;
@@ -96,6 +126,7 @@ export class Kart {
     this.lateralVel = 0;
     this.steerAngle = 0;
     this.boostTimer = 0;
+    this.drift.reset();
     this.prevX = x;
     this.prevY = y;
     this.prevZ = z;
@@ -110,6 +141,13 @@ export class Kart {
     this.prevY = this.y;
     this.prevZ = this.z;
     this.prevHeading = this.heading;
+
+    // --- Drift (PLAN.md §4.2) ------------------------------------------------
+    // A release this tick fires the mini-turbo boost for the level reached.
+    const speedRatio = Math.abs(this.speed) / CONFIG.kart.maxSpeed;
+    const release = this.drift.update(dt, input.drift, input.steer, speedRatio);
+    if (release && release.boostSec > 0) this.boost(release.boostSec);
+    const drifting = this.drifting;
 
     // --- Steering ---------------------------------------------------------
     // Convention: steer +1 = right, -1 = left. Positive yaw (heading increase)
@@ -126,7 +164,8 @@ export class Kart {
       clamp(speedAbs / CONFIG.kart.steerSpeedRampup, 0, 1) /
       (1 + speedAbs / CONFIG.kart.turnDampSpeed);
     const dir = this.speed >= 0 ? 1 : -1;
-    this.heading -= this.steerAngle * CONFIG.kart.turnRate * authority * dir * dt;
+    const turnRate = CONFIG.kart.turnRate * (drifting ? CONFIG.drift.turnRateMul : 1);
+    this.heading -= this.steerAngle * turnRate * authority * dir * dt;
 
     // --- Surface ----------------------------------------------------------
     let nearest = track.nearest(this.x, this.z, this.nearestIndex);
@@ -134,7 +173,9 @@ export class Kart {
     const roadHalf = nearest.width / 2;
     this.offRoad = Math.abs(nearest.lateral) > roadHalf;
     const boostMul = this.boostTimer > 0 ? CONFIG.race.boostSpeedMultiplier : 1;
-    const effMax = CONFIG.kart.maxSpeed * boostMul * (this.offRoad ? track.offroadSpeedFactor : 1);
+    const speedScale = clamp(input.speedScale ?? 1, 0, 2);
+    const effMax =
+      CONFIG.kart.maxSpeed * boostMul * speedScale * (this.offRoad ? track.offroadSpeedFactor : 1);
 
     // --- Longitudinal -----------------------------------------------------
     if (input.throttle > 0) {
@@ -159,7 +200,8 @@ export class Kart {
     }
 
     // --- Lateral grip -----------------------------------------------------
-    this.lateralVel *= Math.exp(-CONFIG.kart.lateralGrip * dt);
+    const grip = CONFIG.kart.lateralGrip * (drifting ? CONFIG.drift.lateralGripMul : 1);
+    this.lateralVel *= Math.exp(-grip * dt);
 
     // --- Integrate --------------------------------------------------------
     const fx = Math.sin(this.heading);

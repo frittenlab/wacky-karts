@@ -10,15 +10,17 @@ test('race starts with countdown and the kart drives after GO', async ({ page })
   const canvas = page.locator('#app canvas').first();
   await expect(canvas).toBeVisible();
 
-  // Countdown is showing (3/2/1) and the HUD is populated.
+  // Countdown is showing (3/2/1) and the HUD is populated. The player starts
+  // 5th of 8 (grid slot 4).
   const countdown = page.locator('.hud-countdown');
   await expect(countdown).toBeVisible();
-  await expect(page.locator('.hud-position')).toHaveText('1st');
+  await expect(page.locator('.hud-position')).toHaveText('5th/8');
   await expect(page.locator('.hud-lap')).toHaveText('Lap 1/3');
 
-  // The game handle exists in dev mode.
+  // The game handle exists in dev mode; the field has 8 karts.
   const hasGame = await page.evaluate(() => Boolean(window.__game));
   expect(hasGame).toBe(true);
+  expect(await page.evaluate(() => window.__game?.kartCount ?? 0)).toBe(8);
 
   // The minimap must actually be drawn (regression: NaN coords drew nothing).
   const minimapPixels = await page.evaluate(() => {
@@ -47,6 +49,9 @@ test('race starts with countdown and the kart drives after GO', async ({ page })
   const speed = await page.evaluate(() => window.__game?.playerSpeed ?? 0);
   await page.keyboard.up('Space');
   expect(speed).toBeGreaterThan(10);
+
+  // The AI field is racing too (start delays are < 2.6 s after GO).
+  expect(await page.evaluate(() => window.__game?.anyAiMoving ?? false)).toBe(true);
 
   // Steering changes heading: hold right for a second, heading must drop
   // (positive yaw = left in this frame, steer right = negative yaw rate).

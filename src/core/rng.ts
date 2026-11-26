@@ -28,6 +28,11 @@ export class Rng {
     return minInclusive + Math.floor(this.next() * (maxExclusive - minInclusive));
   }
 
+  /** Float in [min, max). */
+  range(min: number, max: number): number {
+    return min + this.next() * (max - min);
+  }
+
   /** True with probability p (0..1). */
   chance(p: number): boolean {
     return this.next() < p;

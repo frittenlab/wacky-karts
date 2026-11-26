@@ -69,11 +69,20 @@ export class Race {
 
   private readonly states = new Map<number, KartRaceState>();
 
-  constructor(karts: readonly Kart[], totalLaps: number, initialT: number) {
-    for (const kart of karts) {
+  constructor(
+    karts: readonly Kart[],
+    totalLaps: number,
+    /** Starting arc position of each kart (grid slot), aligned with `karts`. */
+    initialT: readonly number[],
+  ) {
+    if (initialT.length !== karts.length) {
+      throw new Error('Race: karts and initialT must have the same length');
+    }
+    for (let i = 0; i < karts.length; i++) {
+      const kart = karts[i]!;
       this.states.set(kart.id, {
         kart,
-        tracker: new LapTracker(totalLaps, CONFIG.race.checkpointCount, initialT),
+        tracker: new LapTracker(totalLaps, CONFIG.race.checkpointCount, initialT[i]!),
         nearestHint: 0,
         lapStartTime: 0,
         bestLap: null,
@@ -144,7 +153,39 @@ export class Race {
       if (!state.tracker.finished) allFinished = false;
     }
 
+    this.resolveCollisions(karts);
+
     if (allFinished) this.phase = 'finished';
+  }
+
+  /**
+   * Kart-vs-kart collision (PLAN.md §4.2): circles of CONFIG.collision.radius,
+   * both karts pushed apart by half the overlap, both lose a fraction of
+   * speed. O(n^2) is fine for 8 karts.
+   */
+  private resolveCollisions(karts: readonly Kart[]): void {
+    const diameter = CONFIG.collision.radius * 2;
+    for (let i = 0; i < karts.length; i++) {
+      for (let j = i + 1; j < karts.length; j++) {
+        const a = karts[i]!;
+        const b = karts[j]!;
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq >= diameter * diameter || distSq === 0) continue;
+        const dist = Math.sqrt(distSq);
+        const push = (diameter - dist) / 2;
+        const nx = dx / dist;
+        const nz = dz / dist;
+        a.x -= nx * push;
+        a.z -= nz * push;
+        b.x += nx * push;
+        b.z += nz * push;
+        const loss = 1 - CONFIG.collision.speedLoss;
+        a.speed *= loss;
+        b.speed *= loss;
+      }
+    }
   }
 
   /** Standings, best first (position 1 = leader). */

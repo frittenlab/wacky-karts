@@ -50,7 +50,7 @@ describe('LapTracker', () => {
     expect(sim.tracker.lapsCompleted).toBe(0);
     expect(sim.tracker.currentLap).toBe(1);
     expect(sim.tracker.nextCheckpoint).toBe(0); // waiting for the line again
-    expect(sim.tracker.progress).toBeCloseTo(1.0, 1); // one lap of distance
+    expect(sim.tracker.progress).toBeCloseTo(0.97, 2); // one lap from 0.03 behind
   });
 
   it('counts a lap only when the line is crossed with all checkpoints passed', () => {
@@ -116,20 +116,28 @@ describe('LapTracker', () => {
     expect(sim.tracker.lapsCompleted).toBe(2);
   });
 
-  it('progress increases forward and decreases when reversing', () => {
+  it('progress is line-relative: it increases forward and decreases when reversing', () => {
     const sim = makeSim(0.5);
+    expect(sim.tracker.progress).toBeCloseTo(0.5, 5); // halfway around
     sim.drive(0.004, 100);
-    const forward = sim.tracker.progress;
-    expect(forward).toBeGreaterThan(0.35);
-    expect(forward).toBeLessThan(0.45);
+    expect(sim.tracker.progress).toBeCloseTo(0.9, 5);
 
     sim.drive(-0.004, 50);
-    expect(sim.tracker.progress).toBeCloseTo(forward - 0.2, 5);
+    expect(sim.tracker.progress).toBeCloseTo(0.7, 5);
 
     // Reversing across the line must not inflate progress.
     const sim2 = makeSim(0.01);
     sim2.drive(-0.004, 10); // back over the line
-    expect(sim2.tracker.progress).toBeCloseTo(-0.04, 5);
+    expect(sim2.tracker.progress).toBeCloseTo(-0.03, 5);
+  });
+
+  it('starts with negative progress behind the start line (grid order)', () => {
+    // A grid slot 0.03 behind the line: pole seeds ahead of deeper slots.
+    const pole = new LapTracker(3, 8, 0.99);
+    const last = new LapTracker(3, 8, 0.94);
+    expect(pole.progress).toBeCloseTo(-0.01, 5);
+    expect(last.progress).toBeCloseTo(-0.06, 5);
+    expect(pole.progress).toBeGreaterThan(last.progress);
   });
 
   it('advances at most one checkpoint per tick, even when cutting', () => {

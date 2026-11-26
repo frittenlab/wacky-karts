@@ -57,6 +57,29 @@ canvas {
     0 5px 12px rgba(0, 0, 0, 0.6);
 }
 
+.hud-drift {
+  position: absolute;
+  left: 32px;
+  bottom: 92px;
+  display: flex;
+  gap: 7px;
+}
+
+.hud-drift .pip {
+  width: 26px;
+  height: 11px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.22);
+  transform: skewX(-14deg);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+.hud-drift .pip.lit {
+  box-shadow:
+    0 0 10px currentColor,
+    0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
 .hud-lap {
   position: absolute;
   left: 32px;
