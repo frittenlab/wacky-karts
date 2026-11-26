@@ -13,6 +13,8 @@ export class Renderer {
   private readonly webgl: THREE.WebGLRenderer;
   private readonly container: HTMLElement;
   private readonly sun: THREE.DirectionalLight;
+  private readonly hemi: THREE.HemisphereLight;
+  private readonly ambient: THREE.AmbientLight;
   private readonly onResize = (): void => this.resize();
 
   constructor(container: HTMLElement) {
@@ -26,15 +28,17 @@ export class Renderer {
 
     this.scene.background = new THREE.Color(CONFIG.renderer.clearColor);
 
+    this.hemi = new THREE.HemisphereLight(0xdff0ff, 0x50603c, 0.55);
+    this.scene.add(this.hemi);
+    this.ambient = new THREE.AmbientLight(0xffffff, 0.25);
+    this.scene.add(this.ambient);
+
     this.camera = new THREE.PerspectiveCamera(
       CONFIG.renderer.fovDeg,
       container.clientWidth / Math.max(container.clientHeight, 1),
       CONFIG.renderer.near,
       CONFIG.renderer.far,
     );
-
-    this.scene.add(new THREE.HemisphereLight(0xdff0ff, 0x50603c, 0.55));
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.25));
 
     this.sun = new THREE.DirectionalLight(0xfff4e0, 1.4);
     this.sun.castShadow = true;
@@ -52,14 +56,33 @@ export class Renderer {
     window.addEventListener('resize', this.onResize);
   }
 
-  /** Apply a track theme: sky/fog colors. */
+  /** Apply a track theme: sky/fog colors and the day/night light rig. */
   setTheme(theme: TrackTheme): void {
     this.scene.background = new THREE.Color(theme.skyColor);
     this.scene.fog = new THREE.Fog(theme.skyColor, theme.fogNear, theme.fogFar);
+    if (theme.night) {
+      this.sun.intensity = 0.3;
+      this.sun.color.set(0x8899ff);
+      this.hemi.intensity = 0.3;
+      this.hemi.color.set(0x334466);
+      this.ambient.intensity = 0.55;
+      this.ambient.color.set(0x8090c0);
+    } else {
+      this.sun.intensity = 1.4;
+      this.sun.color.set(0xfff4e0);
+      this.hemi.intensity = 0.55;
+      this.hemi.color.set(0xdff0ff);
+      this.ambient.intensity = 0.25;
+      this.ambient.color.set(0xffffff);
+    }
   }
 
   add(object: THREE.Object3D): void {
     this.scene.add(object);
+  }
+
+  remove(object: THREE.Object3D): void {
+    this.scene.remove(object);
   }
 
   /** Keep the shadow box centered on the player. */

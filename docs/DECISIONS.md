@@ -2,6 +2,71 @@
 
 Format: one line of context, one line of decision.
 
+## M6 - Tracks, menus, Grand Prix
+
+- **Context:** §4.7 asks for GP tie-breaks but only names points; equal
+  points need a deterministic order for standings and grids.
+  **Decision:** Tie-break chain in `race/scoring.ts`: points desc, then the
+  best (smallest) finish position walking backward through completed races,
+  then roster order. Pure function, unit-tested for the two-way and
+  three-way tie cases.
+
+- **Context:** §4.7 specifies "reverse standings" grids for GP races 2+ but
+  not race 1.
+  **Decision:** `race/GrandPrix.ts` seeds a race-1 shuffle from
+  `CONFIG.gp.seedBase + cupCount` (each started cup offsets the seed), then
+  reverses the current standings for every following grid. The Game passes
+  `gridOrder()` straight into `beginRace`, so single race and GP share one
+  grid-placement code path.
+
+- **Context:** The M4-era `Game` hardcoded a test oval and started racing on
+  load; M6 needs title, menu, setup, countdown, pause, results, GP
+  standings and podium states.
+  **Decision:** Full state machine in `core/Game.ts` (`GameState` union).
+  Kart objects are created once (ids 0..7, stable across races) and reused;
+  body colours are rebuilt per race from `CONFIG.player.palette` so the
+  setup-screen colour choice is live. Races are built lazily by
+  `beginRace(def, gridOrder)`, and every smoke-test getter is null-safe
+  because no race exists before the first START.
+
+- **Context:** ItemSystem and Race expose no event callbacks, but audio
+  needs edges (item granted, item used, lap gained, spin-out start).
+  **Decision:** Game edge-detects in `playRaceSounds`: previous-tick
+  booleans for spinning, a lap counter, and the roll-timer transition
+  (rolling -> settled with a held item). `Kart`'s per-tick flags
+  (`justBoosted`, `justFell`, `justRespawned`) cover the rest. Sfx unlocks
+  on the first window keydown (autoplay policy) and suspends while paused.
+
+- **Context:** §4.7 wants best laps persisted, but localStorage can throw
+  in private-mode browsers.
+  **Decision:** `core/bestLaps.ts` wraps load/save in try/catch; a blocked
+  store degrades to "no records" instead of crashing.
+  `saveBestLap(trackId, lapSec)` returns whether a record was set, which
+  drives the "NEW BEST LAP!" indicator on the results screen.
+
+- **Context:** Playwright dispatches key presses faster than the 16 ms
+  simulation tick, so two menu presses inside one frame collapse (single
+  `justPressed` boolean per tick), and a press landing in the same frame as
+  the key that triggered a state transition is dropped entirely.
+  **Decision:** The smoke spec presses menu keys through a helper that
+  settles 60 ms (~4 ticks) after each press. Humans cannot key faster than
+  one frame, so the game-side boolean is kept simple.
+
+- **Context:** Two smoke-test navigation bugs surfaced: the main menu kept
+  its cursor when re-shown (Enter after returning from Controls selected
+  Controls again), and the GP setup's "Races" list sat in the cursor path
+  even though it is not adjustable.
+  **Decision:** `MainMenu.show()` resets the cursor to the top, matching
+  classic arcade menus; `SetupScreen` excludes the info-only GP races row
+  from its cursor rows (single mode keeps the selectable Track row).
+
+- **Context:** Driving three full GP races in a smoke test would take
+  minutes.
+  **Decision:** Dev-only `window.__game.debugFinishRace()` (behind the
+  existing `import.meta.env.DEV` handle) forces the running race into its
+  finished phase; the GP flow test uses it to walk standings -> next race
+  -> podium in seconds. Never called by game code.
+
 ## M5 - Items
 
 - **Context:** PLAN.md §4.3 lists the item roster but not who gets what;

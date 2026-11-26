@@ -29,6 +29,7 @@ export class RaceView {
   private readonly renderer: Renderer;
   private readonly chaseCamera: ChaseCamera;
   private readonly visuals: KartVisual[] = [];
+  private trackGroup: THREE.Group | null = null;
 
   // Item visuals (§4.3), pooled to the counts the ItemSystem reports.
   private readonly boxMeshes: THREE.Mesh[] = [];
@@ -71,8 +72,30 @@ export class RaceView {
 
   /** Build and add all track meshes for a track definition. */
   loadTrack(def: TrackDef, spline: Spline): void {
+    if (this.trackGroup) {
+      this.renderer.remove(this.trackGroup);
+      this.trackGroup.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          const mat = obj.material;
+          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+          else mat.dispose();
+        }
+      });
+    }
     this.renderer.setTheme(def.theme);
-    this.renderer.add(buildTrack(def, spline));
+    this.trackGroup = buildTrack(def, spline);
+    this.renderer.add(this.trackGroup);
+  }
+
+  /** Remove all kart visuals (rosters are rebuilt per race). */
+  clearKarts(): void {
+    for (const visual of this.visuals) {
+      this.renderer.remove(visual.model.group);
+      this.renderer.remove(visual.sparks.object);
+      visual.sparks.dispose();
+    }
+    this.visuals.length = 0;
   }
 
   /** Add one kart visual; call once per kart, in kart order. */
@@ -143,6 +166,10 @@ export class RaceView {
       const kart = karts[i]!;
       const visual = this.visuals[i]!;
       const s = kart.renderState(alpha);
+      // A kart waiting to respawn after a fall (§4.4) is hidden.
+      const visible = !kart.respawning;
+      visual.model.group.visible = visible;
+      visual.sparks.object.visible = visible;
       visual.model.group.position.set(s.x, s.y, s.z);
       // Spin-out visual: two full turns across the spin, ending back on the
       // heading (4*pi wraps to 0), so it blends in and out seamlessly.
@@ -151,7 +178,7 @@ export class RaceView {
       visual.model.setSteer(s.steerAngle);
       visual.model.spinWheels(kart.speed * frameDt);
       visual.sparks.update(frameDt, s, kart.drifting, kart.driftLevel);
-      visual.shield.visible = kart.shielded;
+      visual.shield.visible = visible && kart.shielded;
     }
 
     const s = player.renderState(alpha);

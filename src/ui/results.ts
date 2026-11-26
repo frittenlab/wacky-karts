@@ -1,6 +1,7 @@
 /**
- * Race results overlay (PLAN.md §4.7): position, total time, best lap and a
- * restart prompt. Grand-Prix standings and the podium arrive in M6.
+ * Race results overlay (PLAN.md §4.7): position, total time, best lap (with
+ * record indicator) and the follow-up actions - Retry, Track Select and
+ * Main Menu. Cursor state lives here; input handling in core/Game.
  */
 
 export interface ResultsData {
@@ -9,7 +10,17 @@ export interface ResultsData {
   totalTime: number;
   bestLap: number | null;
   lapTimes: readonly number[];
+  /** True when this race set a new best-lap record for the track. */
+  newRecord: boolean;
 }
+
+export type ResultsAction = 'retry' | 'trackSelect' | 'menu';
+
+const ACTIONS: readonly { id: ResultsAction; label: string }[] = [
+  { id: 'retry', label: 'Retry' },
+  { id: 'trackSelect', label: 'Track Select' },
+  { id: 'menu', label: 'Main Menu' },
+];
 
 function ordinal(n: number): string {
   const mod100 = n % 100;
@@ -37,6 +48,9 @@ export class ResultsScreen {
   private readonly root: HTMLElement;
   private readonly titleEl: HTMLElement;
   private readonly rowsEl: HTMLElement;
+  private readonly recordEl: HTMLElement;
+  private readonly actionEls: readonly HTMLElement[];
+  private index = 0;
 
   constructor(container: HTMLElement) {
     this.root = document.createElement('div');
@@ -44,17 +58,31 @@ export class ResultsScreen {
     this.root.innerHTML = `
       <div class="results-panel">
         <div class="results-title"></div>
+        <div class="results-record"></div>
         <div class="results-rows"></div>
-        <div class="results-hint">Press Enter to race again</div>
+        <div class="results-actions"></div>
+        <div class="results-hint">↑↓ select &nbsp;·&nbsp; ENTER confirm</div>
       </div>
     `;
     container.appendChild(this.root);
     this.titleEl = this.require('.results-title');
+    this.recordEl = this.require('.results-record');
     this.rowsEl = this.require('.results-rows');
+    const actionsEl = this.require('.results-actions');
+    this.actionEls = ACTIONS.map((action) => {
+      const el = document.createElement('div');
+      el.className = 'results-action';
+      el.textContent = action.label;
+      actionsEl.appendChild(el);
+      return el;
+    });
   }
 
   show(data: ResultsData): void {
+    this.index = 0;
     this.titleEl.textContent = `${ordinal(data.position)} Place`;
+    this.recordEl.textContent = data.newRecord ? 'NEW BEST LAP!' : '';
+    this.recordEl.classList.toggle('hidden', !data.newRecord);
     const rows: Array<[string, string]> = [
       ['Total time', formatTime(data.totalTime)],
       ['Best lap', data.bestLap === null ? '-' : formatTime(data.bestLap)],
@@ -73,6 +101,7 @@ export class ResultsScreen {
         return row;
       }),
     );
+    this.highlight();
     this.root.classList.remove('hidden');
   }
 
@@ -80,8 +109,23 @@ export class ResultsScreen {
     this.root.classList.add('hidden');
   }
 
+  move(delta: number): void {
+    const n = ACTIONS.length;
+    this.index = (this.index + delta + n) % n;
+    this.highlight();
+  }
+
+  /** Action the cursor currently sits on. */
+  get selected(): ResultsAction {
+    return ACTIONS[this.index]!.id;
+  }
+
   dispose(): void {
     this.root.remove();
+  }
+
+  private highlight(): void {
+    this.actionEls.forEach((el, i) => el.classList.toggle('selected', i === this.index));
   }
 
   private require(selector: string): HTMLElement {

@@ -25,6 +25,12 @@ export interface KartController {
 export interface TrackQuery {
   nearest(x: number, z: number, hint?: number): NearestPoint;
   readonly offroadSpeedFactor: number;
+  /** True when a boost pad (§4.4) covers arc position t. */
+  boostPadAt(t: number): boolean;
+  /** True when a jump-ramp launch lip (§4.4) covers arc position t. */
+  jumpRampAt(t: number): boolean;
+  /** True when walls line the track at t; false in no-wall gaps (§4.4). */
+  wallAt(t: number): boolean;
 }
 
 export interface KartOptions {
@@ -38,9 +44,7 @@ export interface KartRenderState {
   z: number;
   heading: number;
   steerAngle: number;
-}
-
-/**
+} /**
  * Arcade kart physics (PLAN.md §4.2). Pure simulation state - no three.js.
  *
  * The kart stores its previous-tick position so the renderer can interpolate
@@ -63,6 +67,32 @@ export class Kart {
   steerAngle = 0;
   offRoad = false;
   airborne = false;
+  /** True while falling off the track into a no-wall gap (§4.4). */
+  falling = false;
+
+  /** Vertical velocity while airborne (u/s). */
+  private vy = 0;
+  /** Remaining respawn delay after falling off (s; 0 = active). */
+  private respawnTimer = 0;
+  /** Where the kart reappears once the respawn delay elapses. */
+  private respawnX = 0;
+  private respawnY = 0;
+  private respawnZ = 0;
+  private respawnHeading = 0;
+  /** Ramp-zone latch: launch only when entering the zone, not every tick. */
+  private wasInRampZone = false;
+
+  // --- Per-tick event flags (read by audio / Race; cleared each update) ---
+  /** Launched off a jump ramp this tick (§4.4). */
+  justLaunched = false;
+  /** Touched down this tick. */
+  justLanded = false;
+  /** Started falling off the track this tick (§4.4). */
+  justFell = false;
+  /** Respawned on track this tick (§4.4). */
+  justRespawned = false;
+  /** Caught a boost pad (or fired a mini-turbo) this tick. */
+  justBoosted = false;
 
   /** Held item; mutated by items/ItemSystem, read by HUD and AI (§4.3). */
   item: ItemType | null = null;
@@ -102,6 +132,7 @@ export class Kart {
   /** Grant (or extend) a boost, e.g. countdown start boost or mini-turbo. */
   boost(seconds: number): void {
     this.boostTimer = Math.max(this.boostTimer, seconds);
+    this.justBoosted = true;
   }
 
   get boosting(): boolean {
@@ -147,6 +178,11 @@ export class Kart {
   /** True while slowed by a Storm Cloud. */
   get stormSlowed(): boolean {
     return this.stormTimer > 0;
+  }
+
+  /** True while waiting to respawn after falling off (§4.4). */
+  get respawning(): boolean {
+    return this.respawnTimer > 0;
   }
 
   /** Spin the kart out (Oil Slick / orb hit). Re-hits extend nothing. */
@@ -199,6 +235,44 @@ export class Kart {
     this.spinTimer = 0;
     this.stormTimer = 0;
     this.shieldTimer = 0;
+    this.clearVertical();
+    this.prevX = x;
+    this.prevY = y;
+    this.prevZ = z;
+    this.prevHeading = heading;
+    this.nearestIndex = 0;
+  }
+
+  /** Reset vertical + respawn state (shared by resetTo and respawning). */
+  private clearVertical(): void {
+    this.vy = 0;
+    this.airborne = false;
+    this.falling = false;
+    this.respawnTimer = 0;
+    this.wasInRampZone = false;
+    this.justLaunched = false;
+    this.justLanded = false;
+    this.justFell = false;
+    this.justRespawned = false;
+    this.justBoosted = false;
+  }
+
+  /**
+   * Respawn placement (§4.4): like resetTo but keeps the held item and any
+   * standing shield, and zeroes speed (the fall's speed penalty).
+   */
+  private placeAt(x: number, y: number, z: number, heading: number): void {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+    this.heading = heading;
+    this.speed = 0;
+    this.lateralVel = 0;
+    this.steerAngle = 0;
+    this.boostTimer = 0;
+    this.spinTimer = 0;
+    this.drift.reset();
+    this.clearVertical();
     this.prevX = x;
     this.prevY = y;
     this.prevZ = z;
@@ -214,10 +288,30 @@ export class Kart {
     this.prevZ = this.z;
     this.prevHeading = this.heading;
 
+    // Per-tick event flags (audio / effects read these between ticks).
+    this.justLaunched = false;
+    this.justLanded = false;
+    this.justFell = false;
+    this.justRespawned = false;
+    this.justBoosted = false;
+
     // --- Item effects (§4.3; state mutated by items/ItemSystem) ------------
     if (this.spinTimer > 0) this.spinTimer = Math.max(0, this.spinTimer - dt);
     if (this.stormTimer > 0) this.stormTimer = Math.max(0, this.stormTimer - dt);
     if (this.shieldTimer > 0) this.shieldTimer = Math.max(0, this.shieldTimer - dt);
+
+    // --- Respawn after falling off (§4.4) ----------------------------------
+    // The kart is frozen (and hidden by the renderer) until the delay ends.
+    if (this.respawnTimer > 0) {
+      this.respawnTimer = Math.max(0, this.respawnTimer - dt);
+      if (this.respawnTimer === 0) {
+        this.placeAt(this.respawnX, this.respawnY, this.respawnZ, this.respawnHeading);
+        this.speed = CONFIG.fall.speedAfter;
+        this.justRespawned = true;
+      }
+      return;
+    }
+
     // While spun out the kart has no control and bleeds speed hard.
     const spinning = this.spinTimer > 0;
     const throttle = spinning ? 0 : input.throttle;
@@ -238,8 +332,9 @@ export class Kart {
     this.steerAngle = damp(this.steerAngle, steer, CONFIG.kart.steerResponse, dt);
     const speedAbs = Math.abs(this.speed);
     const authority =
-      clamp(speedAbs / CONFIG.kart.steerSpeedRampup, 0, 1) /
-      (1 + speedAbs / CONFIG.kart.turnDampSpeed);
+      (clamp(speedAbs / CONFIG.kart.steerSpeedRampup, 0, 1) /
+        (1 + speedAbs / CONFIG.kart.turnDampSpeed)) *
+      (this.airborne ? CONFIG.kart.airSteerMul : 1);
     const dir = this.speed >= 0 ? 1 : -1;
     const turnRate = CONFIG.kart.turnRate * (drifting ? CONFIG.drift.turnRateMul : 1);
     this.heading -= this.steerAngle * turnRate * authority * dir * dt;
@@ -296,16 +391,77 @@ export class Kart {
     this.x += (fx * this.speed + rx * this.lateralVel) * dt;
     this.z += (fz * this.speed + rz * this.lateralVel) * dt;
 
-    // --- Ground height ----------------------------------------------------
+    // --- Ground height / vertical (jump ramps, falls; §4.4) ----------------
     nearest = track.nearest(this.x, this.z, this.nearestIndex);
     this.nearestIndex = nearest.index;
-    if (!this.airborne) {
+    const roadHalfNow = nearest.width / 2;
+    if (this.airborne) {
+      this.vy -= CONFIG.kart.gravity * dt;
+      this.y += this.vy * dt;
+      // A falling kart is already below the road: it must not "land" on it.
+      if (!this.falling && this.vy < 0 && this.y <= nearest.pos.y) {
+        this.y = nearest.pos.y;
+        this.vy = 0;
+        this.airborne = false;
+        this.justLanded = true;
+      }
+    } else {
       this.y = nearest.pos.y;
+
+      // Jump ramps: launch when entering the lip zone (latched, so a kart
+      // sitting on the lip does not re-launch every tick).
+      const inRamp =
+        track.jumpRampAt(nearest.t) &&
+        Math.abs(nearest.lateral) <= roadHalfNow * CONFIG.ramps.widthFrac;
+      if (inRamp && !this.wasInRampZone) {
+        this.vy = clamp(
+          Math.abs(this.speed) * CONFIG.ramps.launchFactor,
+          CONFIG.ramps.minVy,
+          CONFIG.ramps.maxVy,
+        );
+        this.airborne = true;
+        this.justLaunched = true;
+      }
+      this.wasInRampZone = inRamp;
+
+      // Boost pads (§4.4): refreshing the timer each tick makes the boost
+      // outlast the pad by exactly CONFIG.pads.boostSec.
+      const onPad =
+        track.boostPadAt(nearest.t) &&
+        Math.abs(nearest.lateral) <= roadHalfNow * CONFIG.pads.widthFrac;
+      if (onPad) this.boost(CONFIG.pads.boostSec);
+
+      // No-wall gaps (§4.4): beyond the road edge there is nothing to stop
+      // for - the kart becomes airborne and falls.
+      if (
+        !track.wallAt(nearest.t) &&
+        Math.abs(nearest.lateral) > roadHalfNow + CONFIG.track.wallMargin
+      ) {
+        this.airborne = true;
+        this.falling = true;
+        this.vy = 0;
+        this.justFell = true;
+      }
+    }
+
+    // Fell far enough below the road: schedule the respawn (§4.4).
+    if (this.falling && this.y < nearest.pos.y - CONFIG.fall.depth) {
+      this.respawnTimer = CONFIG.fall.respawnSec;
+      this.respawnX = nearest.pos.x;
+      this.respawnY = nearest.pos.y;
+      this.respawnZ = nearest.pos.z;
+      this.respawnHeading = Math.atan2(nearest.tangent.x, nearest.tangent.z);
+      this.falling = false;
+      this.airborne = false;
+      this.vy = 0;
+      this.speed = 0;
+      this.lateralVel = 0;
     }
 
     // --- Walls (PLAN.md §4.2) ----------------------------------------------
-    const boundary = roadHalf + CONFIG.track.wallMargin;
-    if (Math.abs(nearest.lateral) > boundary) {
+    // Airborne karts fly over wall lines; landing outside pushes them back.
+    const boundary = roadHalfNow + CONFIG.track.wallMargin;
+    if (!this.airborne && Math.abs(nearest.lateral) > boundary) {
       this.resolveWallHit(nearest, boundary, fx, fz, rx, rz);
     }
 

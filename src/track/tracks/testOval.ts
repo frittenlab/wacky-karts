@@ -16,6 +16,9 @@ export const testOval: TrackDef = {
     { t: 0.4, count: 4 },
     { t: 0.72, count: 5 },
   ],
+  boostPads: [],
+  jumpRamps: [],
+  noWallRanges: [],
   points: [
     { x: 100, y: 0, z: 0, width: 15 },
     { x: 92, y: 0, z: 46, width: 15 },
@@ -43,5 +46,7 @@ export const testOval: TrackDef = {
     curbColorA: 0xd8402f,
     curbColorB: 0xf0f0f0,
     wallColor: 0x9a5b3c,
+    accentColor: 0x4dd8ff,
+    night: false,
   },
 };

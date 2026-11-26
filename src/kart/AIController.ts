@@ -88,8 +88,20 @@ export class AIController implements KartController {
     // lookahead grows with speed (§4.6).
     const speedRatio = clamp(Math.abs(kart.speed) / CONFIG.kart.maxSpeed, 0, 1);
     const lookahead = lerp(CONFIG.ai.lookaheadMin, CONFIG.ai.lookaheadMax, speedRatio);
-    const targetX = n.pos.x + n.tangent.x * lookahead + n.normal.x * lateral;
-    const targetZ = n.pos.z + n.tangent.z * lookahead + n.normal.z * lateral;
+    let targetX = n.pos.x + n.tangent.x * lookahead + n.normal.x * lateral;
+    let targetZ = n.pos.z + n.tangent.z * lookahead + n.normal.z * lateral;
+
+    // Keep the pursuit target inside the road: on tight hairpins the raw
+    // lookahead point can cut across to the far side or off the edge, which
+    // would steer the AI off no-wall sections (§4.4).
+    const tn = this.options.track.nearest(targetX, targetZ, this.hint);
+    const targetMaxLat = (tn.width / 2) * CONFIG.ai.targetEdgeFrac;
+    if (Math.abs(tn.lateral) > targetMaxLat) {
+      const s = Math.sign(tn.lateral);
+      targetX = tn.pos.x + tn.normal.x * s * targetMaxLat;
+      targetZ = tn.pos.z + tn.normal.z * s * targetMaxLat;
+    }
+
     const desiredHeading = Math.atan2(targetX - kart.x, targetZ - kart.z);
     const headingErr = angleDelta(kart.heading, desiredHeading); // + = target left
     const steer = clamp(-headingErr * this.preset.steerGain, -1, 1);

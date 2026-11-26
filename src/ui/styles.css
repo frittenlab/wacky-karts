@@ -271,11 +271,36 @@ canvas {
 }
 
 .pause-title {
+  position: absolute;
+  top: 18%;
+  left: 50%;
+  transform: translateX(-50%);
   font-size: 56px;
   font-weight: 900;
   font-style: italic;
   letter-spacing: 0.12em;
   text-shadow: 0 4px 16px rgba(0, 0, 0, 0.8);
+}
+
+.pause-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: center;
+}
+
+.pause-action {
+  font-size: 26px;
+  font-weight: 700;
+  padding: 8px 34px;
+  border-radius: 10px;
+  color: #c9d4e4;
+}
+
+.pause-action.selected {
+  color: #ffd84d;
+  background: rgba(255, 216, 77, 0.12);
+  outline: 2px solid rgba(255, 216, 77, 0.7);
 }
 
 /* Controls help, shown on the pause overlay (key map: PLAN.md §4.1). */
@@ -298,4 +323,282 @@ canvas {
   font-weight: 800;
   text-align: right;
   color: #ffd24a;
+}
+
+/* --- Results actions (M6) ------------------------------------------------- */
+
+.results-record {
+  font-size: 20px;
+  font-weight: 800;
+  font-style: italic;
+  color: #6ee86e;
+  margin-bottom: 14px;
+}
+
+.results-record.hidden {
+  display: none;
+}
+
+.results-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  margin-top: 26px;
+}
+
+.results-action {
+  font-size: 19px;
+  font-weight: 700;
+  padding: 9px 22px;
+  border-radius: 10px;
+  color: #c9d4e4;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.results-action.selected {
+  color: #ffd84d;
+  background: rgba(255, 216, 77, 0.12);
+  outline: 2px solid rgba(255, 216, 77, 0.7);
+}
+
+/* --- Menu screens (M6) ----------------------------------------------------- */
+
+.screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: #10141a;
+  user-select: none;
+}
+
+.screen.hidden {
+  display: none;
+}
+
+.screen-hint {
+  margin-top: 34px;
+  font-size: 16px;
+  color: #9fb0c8;
+  animation: results-pulse 1.4s ease-in-out infinite;
+}
+
+.title-logo {
+  font-size: 96px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.04em;
+  color: #ffd84d;
+  text-shadow:
+    0 5px 0 #7a5a00,
+    0 10px 30px rgba(0, 0, 0, 0.7);
+}
+
+.title-logo span {
+  color: #4dd8ff;
+  text-shadow:
+    0 5px 0 #0b4a63,
+    0 10px 30px rgba(0, 0, 0, 0.7);
+  margin-left: 18px;
+}
+
+.title-sub {
+  margin-top: 10px;
+  font-size: 22px;
+  color: #9fb0c8;
+}
+
+.menu-title {
+  font-size: 52px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.08em;
+  margin-bottom: 40px;
+  color: #ffd84d;
+  text-shadow: 0 4px 14px rgba(0, 0, 0, 0.7);
+}
+
+.menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: center;
+}
+
+.menu-item {
+  font-size: 30px;
+  font-weight: 700;
+  padding: 10px 48px;
+  border-radius: 12px;
+  color: #c9d4e4;
+}
+
+.menu-item.selected {
+  color: #ffd84d;
+  background: rgba(255, 216, 77, 0.12);
+  outline: 2px solid rgba(255, 216, 77, 0.7);
+}
+
+/* --- Setup screen (M6) ------------------------------------------------------ */
+
+.setup-panel {
+  display: flex;
+  align-items: center;
+  gap: 60px;
+}
+
+.setup-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 420px;
+}
+
+.setup-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 10px 18px;
+  border-radius: 12px;
+  flex-wrap: wrap;
+}
+
+.setup-row.hidden {
+  display: none;
+}
+
+.setup-row.selected {
+  background: rgba(255, 216, 77, 0.1);
+  outline: 2px solid rgba(255, 216, 77, 0.6);
+}
+
+.setup-label {
+  width: 120px;
+  font-size: 20px;
+  font-weight: 700;
+  color: #9fb0c8;
+}
+
+.setup-row.selected .setup-label {
+  color: #ffd84d;
+}
+
+.setup-value {
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.setup-swatch {
+  display: inline-block;
+  width: 54px;
+  height: 22px;
+  border-radius: 6px;
+  border: 2px solid rgba(255, 255, 255, 0.6);
+  vertical-align: middle;
+}
+
+.setup-start {
+  justify-content: center;
+  font-size: 26px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.1em;
+  color: #6ee86e;
+}
+
+.setup-start.selected {
+  color: #6ee86e;
+  background: rgba(110, 232, 110, 0.1);
+  outline: 2px solid rgba(110, 232, 110, 0.7);
+}
+
+.setup-preview {
+  border: 2px solid #3a4660;
+  border-radius: 14px;
+  background: #0d1017;
+}
+
+/* --- Controls screen (M6) --------------------------------------------------- */
+
+.controls-grid {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 10px 24px;
+  font-size: 20px;
+}
+
+.controls-grid .key {
+  font-weight: 800;
+  text-align: right;
+  color: #ffd24a;
+}
+
+/* --- Grand Prix screens (M6) ------------------------------------------------ */
+
+.gp-title {
+  font-size: 52px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.08em;
+  color: #ffd84d;
+  text-shadow: 0 4px 14px rgba(0, 0, 0, 0.7);
+}
+
+.gp-sub {
+  margin: 8px 0 30px;
+  font-size: 20px;
+  color: #9fb0c8;
+}
+
+.gp-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 380px;
+}
+
+.gp-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 22px;
+  padding: 6px 20px;
+  border-radius: 10px;
+}
+
+.gp-row.player {
+  background: rgba(255, 216, 77, 0.1);
+  outline: 2px solid rgba(255, 216, 77, 0.55);
+}
+
+.gp-pos {
+  width: 36px;
+  font-weight: 800;
+  font-style: italic;
+  color: #c9d4e4;
+}
+
+.gp-row.player .gp-pos {
+  color: #ffd84d;
+}
+
+.gp-chip {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 2px solid rgba(255, 255, 255, 0.55);
+}
+
+.gp-name {
+  flex: 1;
+  font-weight: 700;
+}
+
+.gp-points {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #c9d4e4;
 }

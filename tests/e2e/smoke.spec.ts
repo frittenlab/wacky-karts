@@ -1,28 +1,101 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 /**
- * M3 smoke test: a solo race on the test oval runs from countdown to a
- * drivable state. Uses the dev-only window.__game handle (see main.ts).
+ * M6 smoke tests: menu navigation, a drivable Single Race on Meadow Loop,
+ * item pickup, and the full 3-race Grand Prix flow (standings between
+ * races, podium at the end). Uses the dev-only window.__game handle.
+ *
+ * Menu key presses need a settle delay: the game consumes input once per
+ * 16 ms simulation tick, so two presses inside one frame collapse into one
+ * (and a press landing in the same frame as the key that triggered a state
+ * transition is dropped). 60 ms is ~4 ticks - comfortably deterministic.
  */
-test('race starts with countdown and the kart drives after GO', async ({ page }) => {
+
+/** Press a key and let the game's simulation tick consume it. */
+async function press(page: Page, key: string): Promise<void> {
+  await page.keyboard.press(key);
+  await page.waitForTimeout(60);
+}
+
+/** Title -> Main Menu -> Single Race setup -> START (defaults: Meadow Loop). */
+async function startSingleRace(page: Page): Promise<void> {
+  await page.goto('/');
+  await expect(page.locator('.screen-title')).toBeVisible();
+  await press(page, 'Enter'); // title -> main menu
+  await expect(page.locator('.screen-menu')).toBeVisible();
+  await press(page, 'Enter'); // Single Race (default selection)
+  await expect(page.locator('.screen-setup')).toBeVisible();
+  await expect(page.locator('.screen-setup .menu-title')).toHaveText('SINGLE RACE');
+  // Cursor rows: Track, Difficulty, Colour, START.
+  await press(page, 'ArrowDown');
+  await press(page, 'ArrowDown');
+  await press(page, 'ArrowDown');
+  await press(page, 'Enter'); // START
+  await expect(page.locator('.hud-countdown')).toBeVisible();
+}
+
+test('menus lead into a drivable race on the selected track', async ({ page }) => {
   await page.goto('/');
 
-  const canvas = page.locator('#app canvas').first();
-  await expect(canvas).toBeVisible();
+  // Title screen shows the logo; Enter opens the main menu.
+  await expect(page.locator('.title-logo')).toBeVisible();
+  await press(page, 'Enter');
+  await expect(page.locator('.screen-menu')).toBeVisible();
+  await expect(page.locator('.menu-item').first()).toHaveText('Single Race');
 
-  // Countdown is showing (3/2/1) and the HUD is populated. The player starts
-  // 5th of 8 (grid slot 4).
-  const countdown = page.locator('.hud-countdown');
-  await expect(countdown).toBeVisible();
+  // Controls screen opens from the menu and goes back.
+  await press(page, 'ArrowDown');
+  await press(page, 'ArrowDown');
+  await press(page, 'Enter');
+  await expect(page.locator('.screen-controls')).toBeVisible();
+  await press(page, 'Escape');
+  await expect(page.locator('.screen-menu')).toBeVisible();
+
+  // Back out of the menu to the title.
+  await press(page, 'Escape');
+  await expect(page.locator('.screen-title')).toBeVisible();
+
+  // Into Single Race setup; track cycling with <-->, then START.
+  await press(page, 'Enter');
+  await press(page, 'Enter');
+  await expect(page.locator('.screen-setup')).toBeVisible();
+  const trackRow = page.locator('.setup-row').filter({ hasText: 'Track' });
+  await expect(trackRow).toContainText('Meadow Loop');
+  await press(page, 'ArrowRight');
+  await expect(trackRow).toContainText('Dune Canyon');
+  await press(page, 'ArrowLeft');
+  await expect(trackRow).toContainText('Meadow Loop');
+  // The minimap preview must actually be drawn.
+  const previewPixels = await page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>('.setup-preview');
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return 0;
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let painted = 0;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i]! > 0) painted++;
+    }
+    return painted;
+  });
+  expect(previewPixels).toBeGreaterThan(300);
+
+  // START: countdown is showing, the HUD is populated, the player is 5th/8
+  // on the single-race grid (slot 4).
+  await press(page, 'ArrowDown');
+  await press(page, 'ArrowDown');
+  await press(page, 'ArrowDown');
+  await press(page, 'Enter');
+  await expect(page.locator('.hud-countdown')).toBeVisible();
   await expect(page.locator('.hud-position')).toHaveText('5th/8');
   await expect(page.locator('.hud-lap')).toHaveText('Lap 1/3');
 
-  // The game handle exists in dev mode; the field has 8 karts.
   const hasGame = await page.evaluate(() => Boolean(window.__game));
   expect(hasGame).toBe(true);
   expect(await page.evaluate(() => window.__game?.kartCount ?? 0)).toBe(8);
+  expect(await page.evaluate(() => window.__game?.currentTrackId ?? '')).toBe('meadow-loop');
+  expect(await page.evaluate(() => window.__game?.phase ?? '')).toBe('countdown');
 
-  // The minimap must actually be drawn (regression: NaN coords drew nothing).
+  // The HUD minimap must be drawn (regression: NaN coords drew nothing).
   const minimapPixels = await page.evaluate(() => {
     const canvas = document.querySelector<HTMLCanvasElement>('.hud-minimap');
     const ctx = canvas?.getContext('2d');
@@ -36,11 +109,9 @@ test('race starts with countdown and the kart drives after GO', async ({ page })
   });
   expect(minimapPixels).toBeGreaterThan(500);
 
-  // Wait for GO (countdown is 3 s).
-  await expect(countdown).toHaveText('GO');
-  await expect(countdown).toBeHidden({ timeout: 5_000 });
-
-  // Timer runs.
+  // Wait for GO (countdown is 3 s), then the timer runs.
+  await expect(page.locator('.hud-countdown')).toHaveText('GO');
+  await expect(page.locator('.hud-countdown')).toBeHidden({ timeout: 5_000 });
   await expect(page.locator('.hud-timer')).toHaveText(/00:0[1-9]\./, { timeout: 10_000 });
 
   // Hold accelerate (Space); the kart must build up speed.
@@ -62,24 +133,43 @@ test('race starts with countdown and the kart drives after GO', async ({ page })
   const headingAfter = await page.evaluate(() => window.__game?.playerHeading ?? 0);
   expect(headingAfter).toBeLessThan(headingBefore);
 
-  // Pause and resume via Escape; the overlay shows the controls reference.
-  await page.keyboard.press('Escape');
+  // Pause: the overlay shows the action list and the controls reference;
+  // the resume action returns to the race.
+  await press(page, 'Escape');
   await expect(page.locator('.pause-overlay')).toBeVisible();
+  await expect(page.locator('.pause-actions')).toBeVisible();
   await expect(page.locator('.pause-help')).toBeVisible();
-  await page.keyboard.press('Escape');
+  await press(page, 'Escape');
   await expect(page.locator('.pause-overlay')).toBeHidden();
 });
 
+test('single race results offer retry, track select and main menu', async ({ page }) => {
+  await startSingleRace(page);
+
+  // Dev-only hook: force the finish instead of driving 3 laps.
+  await page.evaluate(() => window.__game?.debugFinishRace());
+  const results = page.locator('.results');
+  await expect(results).toBeVisible();
+  await expect(page.locator('.results-title')).toHaveText(/^[0-9]+(st|nd|rd|th) Place$/);
+  await expect(page.locator('.results-action').first()).toHaveText('Retry');
+  expect(await page.evaluate(() => window.__game?.phase ?? '')).toBe('results');
+
+  // Track Select reopens the setup screen.
+  await press(page, 'ArrowDown');
+  await press(page, 'Enter');
+  await expect(page.locator('.screen-setup')).toBeVisible();
+  expect(await page.evaluate(() => window.__game?.phase ?? '')).toBe('setup');
+});
+
 test('player picks up an item box and uses it with E (§4.3)', async ({ page }) => {
-  await page.goto('/');
-  await expect(page.locator('.hud-countdown')).toBeVisible();
+  await startSingleRace(page);
   await expect(page.locator('.hud-countdown')).toBeHidden({ timeout: 8_000 });
 
   // Drive into an item box. A straight-driving kart misses the rows (the
-  // oval turns right and the rows span only the middle 70% of the road),
-  // and the AI convoy ahead eats the center boxes, so a simple centerline
-  // controller is not enough: chase the nearest active box directly, and
-  // fall back to following the track tangent biased towards the center.
+  // rows span only the middle 70% of the road) and the AI convoy ahead
+  // eats the center boxes, so a simple centerline controller is not enough:
+  // chase the nearest active box directly, and fall back to following the
+  // track tangent biased towards the center.
   const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
   await page.keyboard.down('Space');
   let steerKey: 'ArrowLeft' | 'ArrowRight' | null = null;
@@ -133,7 +223,7 @@ test('player picks up an item box and uses it with E (§4.3)', async ({ page }) 
     .not.toBe(null);
 
   // E uses it: the slot empties, except Triple Nitro which keeps uses.
-  await page.keyboard.press('KeyE');
+  await press(page, 'KeyE');
   await expect
     .poll(
       async () => {
@@ -147,7 +237,61 @@ test('player picks up an item box and uses it with E (§4.3)', async ({ page }) 
   await page.keyboard.up('Space');
 });
 
-test('no console errors during startup', async ({ page }) => {
+test('a full 3-race Grand Prix runs from standings to podium (§4.7)', async ({ page }) => {
+  await page.goto('/');
+  await press(page, 'Enter'); // title -> menu
+  await press(page, 'ArrowDown'); // Grand Prix
+  await press(page, 'Enter');
+  await expect(page.locator('.screen-setup')).toBeVisible();
+  await expect(page.locator('.screen-setup .menu-title')).toHaveText('GRAND PRIX');
+  await expect(page.locator('.setup-row').filter({ hasText: 'Races' })).toContainText(
+    '3. Neon Skyway',
+  );
+
+  // GP cursor rows: Difficulty, Colour, START.
+  await press(page, 'ArrowDown');
+  await press(page, 'ArrowDown');
+  await press(page, 'Enter');
+
+  // Race 1 of 3: Meadow Loop.
+  await expect(page.locator('.hud-countdown')).toBeVisible();
+  expect(await page.evaluate(() => window.__game?.currentTrackId ?? '')).toBe('meadow-loop');
+  expect(await page.evaluate(() => window.__game?.currentMode ?? '')).toBe('gp');
+  expect(await page.evaluate(() => window.__game?.gpRaceIndex ?? -1)).toBe(0);
+
+  // Finish (dev hook) -> between-race standings for all 8 karts.
+  await page.evaluate(() => window.__game?.debugFinishRace());
+  await expect(page.locator('.screen-gp')).toBeVisible();
+  await expect(page.locator('.gp-title')).toHaveText('STANDINGS');
+  await expect(page.locator('.gp-sub')).toHaveText('After race 1 of 3');
+  await expect(page.locator('.gp-row')).toHaveCount(8);
+  expect(await page.evaluate(() => window.__game?.phase ?? '')).toBe('gpStandings');
+
+  // Race 2: Dune Canyon.
+  await press(page, 'Enter');
+  await expect(page.locator('.hud-countdown')).toBeVisible();
+  expect(await page.evaluate(() => window.__game?.currentTrackId ?? '')).toBe('dune-canyon');
+  expect(await page.evaluate(() => window.__game?.gpRaceIndex ?? -1)).toBe(1);
+
+  // Race 3: Neon Skyway (night theme, no-wall edges).
+  await page.evaluate(() => window.__game?.debugFinishRace());
+  await expect(page.locator('.gp-sub')).toHaveText('After race 2 of 3');
+  await press(page, 'Enter');
+  await expect(page.locator('.hud-countdown')).toBeVisible();
+  expect(await page.evaluate(() => window.__game?.currentTrackId ?? '')).toBe('neon-skyway');
+  expect(await page.evaluate(() => window.__game?.gpRaceIndex ?? -1)).toBe(2);
+
+  // Final finish -> podium with the top 3, then back to the main menu.
+  await page.evaluate(() => window.__game?.debugFinishRace());
+  await expect(page.locator('.gp-title')).toHaveText('PODIUM');
+  await expect(page.locator('.gp-row')).toHaveCount(3);
+  expect(await page.evaluate(() => window.__game?.phase ?? '')).toBe('podium');
+  await press(page, 'Enter');
+  await expect(page.locator('.screen-menu')).toBeVisible();
+  expect(await page.evaluate(() => window.__game?.phase ?? '')).toBe('menu');
+});
+
+test('no console errors during startup and menu navigation', async ({ page }) => {
   const errors: string[] = [];
   page.on('console', (msg) => {
     if (msg.type() === 'error') errors.push(msg.text());
@@ -155,6 +299,12 @@ test('no console errors during startup', async ({ page }) => {
   page.on('pageerror', (error) => errors.push(String(error)));
 
   await page.goto('/');
+  await press(page, 'Enter');
+  await press(page, 'Enter');
+  await press(page, 'ArrowDown');
+  await press(page, 'ArrowDown');
+  await press(page, 'ArrowDown');
+  await press(page, 'Enter');
   await expect(page.locator('.hud-countdown')).toBeVisible();
   await page.waitForTimeout(1_000);
   expect(errors).toEqual([]);

@@ -95,6 +95,8 @@ export class ItemSystem {
     }
     for (let i = 0; i < karts.length; i++) {
       const kart = karts[i]!;
+      // A kart waiting to respawn (§4.4) cannot pick up or use items.
+      if (kart.respawning) continue;
 
       if (kart.itemRollTimer > 0) {
         kart.itemRollTimer = Math.max(0, kart.itemRollTimer - dt);

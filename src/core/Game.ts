@@ -7,27 +7,44 @@ import { ItemSystem } from '../items/ItemSystem';
 import { RaceView } from '../render/raceView';
 import { Spline } from '../track/spline';
 import { SplineTrackQuery } from '../track/TrackQuery';
-import { testOval } from '../track/tracks/testOval';
+import { TRACKS, trackById } from '../track/tracks/index';
+import type { TrackDef } from '../track/TrackDef';
 import { Rng } from './rng';
 import { Race } from '../race/Race';
+import { GrandPrix } from '../race/GrandPrix';
+import { loadBestLaps, saveBestLap } from './bestLaps';
+import { Sfx } from '../audio/sfx';
 import { Hud } from '../ui/hud';
 import { ResultsScreen } from '../ui/results';
 import { PauseOverlay } from '../ui/pause';
+import { ControlsScreen, MainMenu, SetupScreen, TitleScreen } from '../ui/menus';
+import { GpScreens } from '../ui/gpScreens';
 import { CONFIG } from '../config';
 
 /**
- * Top-level game state machine (PLAN.md §3):
- * Menu -> Loading -> Countdown -> Racing -> Results (and Paused from Racing).
- *
- * M4: solo race against 7 AI opponents on the test oval. Menus, the Grand
- * Prix flow, items and the other tracks arrive in M5/M6.
+ * Top-level game state machine (PLAN.md §3, §4.7):
+ * Title -> Menu -> Setup -> Countdown -> Racing -> Results (single) or
+ * GP Standings -> next race -> Podium (cup). Paused from Countdown/Racing.
  *
  * This class is the composition root: it wires simulation (kart/, race/),
- * rendering (render/raceView) and UI (ui/) together, but contains no
- * rendering code itself (PLAN.md §4.9 layering rule).
+ * rendering (render/raceView), audio (audio/) and UI (ui/) together, but
+ * contains no rendering code itself (PLAN.md §4.9 layering rule).
  */
 
-export type GameState = 'menu' | 'loading' | 'countdown' | 'racing' | 'paused' | 'results';
+export type GameState =
+  | 'title'
+  | 'menu'
+  | 'setup'
+  | 'controls'
+  | 'countdown'
+  | 'racing'
+  | 'paused'
+  | 'results'
+  | 'gpStandings'
+  | 'podium';
+
+/** Single Race or Grand Prix (PLAN.md §4.7). */
+type Mode = 'single' | 'gp';
 
 /** Base RNG seed for AI behaviour; +1 per race keeps runs varied but
  *  still deterministic. */
@@ -36,23 +53,44 @@ const AI_SEED_BASE = 0x5eed;
 const ITEM_SEED_BASE = 0x17e7;
 
 export class Game {
-  private state: GameState = 'countdown';
+  private state: GameState = 'title';
+  private mode: Mode = 'single';
   private readonly view: RaceView;
   private readonly input = new Input();
-  private readonly trackQuery: SplineTrackQuery;
-  private readonly spline: Spline;
   private readonly hud: Hud;
   private readonly results: ResultsScreen;
   private readonly pause: PauseOverlay;
+  private readonly title: TitleScreen;
+  private readonly mainMenu: MainMenu;
+  private readonly setupScreen: SetupScreen;
+  private readonly controlsScreen: ControlsScreen;
+  private readonly gpScreens: GpScreens;
+  private readonly sfx = new Sfx();
 
-  /** Player first, then the AI roster; grid slots come from the track. */
+  /** Player first, then the AI roster; ids are stable across races. */
   private readonly karts: readonly Kart[];
   /** Kart body colours, parallel to `karts` (look data for render/ and ui/). */
-  private readonly colors: readonly number[];
-  private controllers: readonly KartController[];
-  private race: Race;
-  private items: ItemSystem;
+  private colors: readonly number[] = [];
+
+  // --- Per-race state (rebuilt by beginRace) ------------------------------
+  private trackDef: TrackDef | null = null;
+  private spline: Spline | null = null;
+  private trackQuery: SplineTrackQuery | null = null;
+  private race: Race | null = null;
+  private items: ItemSystem | null = null;
+  private controllers: readonly KartController[] = [];
+  /** Grid order of the running race: slot index -> kart id. */
+  private lastGridOrder: readonly number[] = [];
   private raceCount = 0;
+
+  // --- Grand Prix state ----------------------------------------------------
+  private gp: GrandPrix | null = null;
+  /** Counts started cups; offsets the GP grid-shuffle seed. */
+  private cupCount = 0;
+
+  // --- Audio edge detectors ------------------------------------------------
+  private prevSpinning = false;
+  private prevLap = 0;
 
   private readonly onBlur = (): void => {
     // PLAN.md §4.1: losing focus clears keys and pauses the race.
@@ -61,49 +99,68 @@ export class Game {
     }
   };
 
+  /** Any keypress unlocks WebAudio (browser autoplay policy, §4.8). */
+  private readonly onAnyKey = (): void => {
+    this.sfx.unlock();
+  };
+
   constructor(container: HTMLElement) {
-    const def = testOval;
-    this.spline = new Spline(def.points);
-    this.trackQuery = new SplineTrackQuery(def, this.spline);
-
     this.view = new RaceView(container);
-    this.view.loadTrack(def, this.spline);
 
-    // --- Karts: the player plus the AI roster on the 8-slot grid ---------
-    const totalSlots = 1 + CONFIG.ai.count;
-    const playerSlot = CONFIG.ai.playerGridSlot;
     this.karts = [
       new Kart({ id: 0, name: CONFIG.player.name }),
       ...CONFIG.ai.roster.map((r, i) => new Kart({ id: i + 1, name: r.name })),
     ];
-    this.colors = [CONFIG.player.color, ...CONFIG.ai.roster.map((r) => r.color)];
-    for (const color of this.colors) this.view.addKart(color);
-    this.placeKartsOnGrid(playerSlot, totalSlots);
-
-    this.controllers = [];
-    this.race = this.createRace();
-    this.createControllers();
-    this.items = this.createItems();
-
-    this.view.snapBehind(this.player.renderState(1));
 
     this.hud = new Hud(container);
-    this.hud.setTrackPath(this.spline.samples.map((s) => s.pos));
     this.results = new ResultsScreen(container);
     this.pause = new PauseOverlay(container);
+    this.title = new TitleScreen(container);
+    this.mainMenu = new MainMenu(container);
+    this.setupScreen = new SetupScreen(container, TRACKS);
+    this.controlsScreen = new ControlsScreen(container);
+    this.gpScreens = new GpScreens(container);
+
+    this.hud.show(false);
+    this.title.show();
 
     this.input.attach();
     window.addEventListener('blur', this.onBlur);
-    console.info(`[game] state -> ${this.state} (track: ${def.name}, ${totalSlots} karts)`);
+    window.addEventListener('keydown', this.onAnyKey);
+    console.info('[game] state -> title');
   }
 
   private get player(): Kart {
     return this.karts[0]!;
   }
 
-  /** Exposed for headless smoke tests (Playwright) and debugging. */
+  /** True while a race is loaded and shown behind overlays. */
+  private get raceLoaded(): boolean {
+    return (
+      this.race !== null &&
+      this.state !== 'title' &&
+      this.state !== 'menu' &&
+      this.state !== 'setup' &&
+      this.state !== 'controls'
+    );
+  }
+
+  // --- Smoke-test helpers (window.__game, dev only) ------------------------
+
   get phase(): GameState {
     return this.state;
+  }
+
+  get currentMode(): Mode {
+    return this.mode;
+  }
+
+  get currentTrackId(): string | null {
+    return this.trackDef?.id ?? null;
+  }
+
+  get gpRaceIndex(): number {
+    return this.gp?.raceIndex ?? -1;
   }
 
   get playerSpeed(): number {
@@ -128,6 +185,7 @@ export class Game {
    * left of travel). Smoke-test helper for steering towards the line.
    */
   get playerLateral(): number {
+    if (!this.trackQuery) return 0;
     return this.trackQuery.nearest(this.player.x, this.player.z).lateral;
   }
 
@@ -136,7 +194,11 @@ export class Game {
    * (smoke-test helper; the pickup test steers towards an active box).
    */
   get itemBoxes(): { x: number; z: number; active: boolean }[] {
-    return this.items.renderState.boxes.map((b) => ({ x: b.x, z: b.z, active: b.active }));
+    return (this.items?.renderState.boxes ?? []).map((b) => ({
+      x: b.x,
+      z: b.z,
+      active: b.active,
+    }));
   }
 
   /** Player position (smoke-test helper). */
@@ -149,6 +211,7 @@ export class Game {
    * helper for the steering controller).
    */
   get playerTrackTangentHeading(): number {
+    if (!this.trackQuery) return 0;
     const n = this.trackQuery.nearest(this.player.x, this.player.z);
     return Math.atan2(n.tangent.x, n.tangent.z);
   }
@@ -167,150 +230,469 @@ export class Game {
     return this.karts.slice(1).some((kart) => Math.abs(kart.speed) > 5);
   }
 
+  /**
+   * Dev-only smoke-test hook: force the running race into its finished
+   * phase so the results / GP flow (standings -> next race -> podium) can
+   * be exercised end-to-end without driving three full races. Never called
+   * by game code.
+   */
+  debugFinishRace(): void {
+    if (this.race) this.race.phase = 'finished';
+  }
+
+  // --- Simulation -----------------------------------------------------------
+
   /** Fixed-timestep simulation tick. */
   update(dt: number): void {
-    const canTogglePause =
-      this.state === 'racing' || this.state === 'countdown' || this.state === 'paused';
-    if (this.input.justPressed('pause') && canTogglePause) {
-      this.setPaused(!this.isPaused());
+    switch (this.state) {
+      case 'title': {
+        if (this.input.justPressed('confirm')) {
+          this.sfx.menuConfirm();
+          this.title.hide();
+          this.mainMenu.show();
+          this.setState('menu');
+        }
+        break;
+      }
+      case 'menu': {
+        if (this.input.justPressed('menuUp')) this.navigate(-1);
+        if (this.input.justPressed('menuDown')) this.navigate(1);
+        if (this.input.justPressed('back')) {
+          this.mainMenu.hide();
+          this.title.show();
+          this.setState('title');
+        }
+        if (this.input.justPressed('confirm')) {
+          this.sfx.menuConfirm();
+          switch (this.mainMenu.selected) {
+            case 0:
+              this.openSetup('single');
+              break;
+            case 1:
+              this.openSetup('gp');
+              break;
+            case 2:
+              this.mainMenu.hide();
+              this.controlsScreen.show();
+              this.setState('controls');
+              break;
+          }
+        }
+        break;
+      }
+      case 'setup': {
+        if (this.input.justPressed('menuUp')) this.navigate(-1);
+        if (this.input.justPressed('menuDown')) this.navigate(1);
+        if (this.input.justPressed('menuLeft')) this.adjust(-1);
+        if (this.input.justPressed('menuRight')) this.adjust(1);
+        if (this.input.justPressed('back')) {
+          this.setupScreen.hide();
+          this.mainMenu.show();
+          this.setState('menu');
+        }
+        if (this.input.justPressed('confirm')) {
+          if (this.setupScreen.onStart) {
+            this.sfx.menuConfirm();
+            this.startFromSetup();
+          } else {
+            // Confirm on a value row cycles it forward, like →.
+            this.adjust(1);
+          }
+        }
+        break;
+      }
+      case 'controls': {
+        if (this.input.justPressed('back') || this.input.justPressed('confirm')) {
+          this.controlsScreen.hide();
+          this.mainMenu.show();
+          this.setState('menu');
+        }
+        break;
+      }
+      case 'countdown':
+      case 'racing': {
+        this.raceTick(dt);
+        break;
+      }
+      case 'paused': {
+        if (this.input.justPressed('pause')) {
+          this.setPaused(false);
+          break;
+        }
+        if (this.input.justPressed('menuUp')) this.navigate(-1);
+        if (this.input.justPressed('menuDown')) this.navigate(1);
+        if (this.input.justPressed('confirm')) {
+          this.sfx.menuConfirm();
+          switch (this.pause.selected) {
+            case 'resume':
+              this.setPaused(false);
+              break;
+            case 'restart': {
+              const def = this.trackDef!;
+              this.setPaused(false);
+              this.beginRace(def, this.lastGridOrder);
+              break;
+            }
+            case 'quit':
+              this.setPaused(false);
+              this.gotoMenu();
+              break;
+          }
+        }
+        break;
+      }
+      case 'results': {
+        if (this.input.justPressed('menuUp')) this.navigate(-1);
+        if (this.input.justPressed('menuDown')) this.navigate(1);
+        if (this.input.justPressed('back')) {
+          this.gotoMenu();
+          break;
+        }
+        if (this.input.justPressed('confirm')) {
+          this.sfx.menuConfirm();
+          switch (this.results.selected) {
+            case 'retry':
+              this.beginRace(this.trackDef!, this.lastGridOrder);
+              break;
+            case 'trackSelect':
+              this.results.hide();
+              this.openSetup('single');
+              break;
+            case 'menu':
+              this.gotoMenu();
+              break;
+          }
+        }
+        break;
+      }
+      case 'gpStandings': {
+        if (this.input.justPressed('confirm') || this.input.justPressed('back')) {
+          this.sfx.menuConfirm();
+          this.gpScreens.hide();
+          const gp = this.gp!;
+          this.beginRace(trackById(gp.trackIds[gp.raceIndex]!), gp.gridOrder());
+        }
+        break;
+      }
+      case 'podium': {
+        if (this.input.justPressed('confirm') || this.input.justPressed('back')) {
+          this.sfx.menuConfirm();
+          this.gotoMenu();
+        }
+        break;
+      }
     }
-    if (this.isPaused()) {
-      this.input.endTick();
-      return;
+
+    if (!this.raceLoaded) {
+      // Menus silence the engine loop.
+      this.sfx.setEngine(0, false);
+      this.sfx.setDrift(false, 0);
     }
-
-    if (this.state === 'results') {
-      if (this.input.justPressed('confirm')) this.restartRace();
-      this.input.endTick();
-      return;
-    }
-
-    const inputs: KartInput[] = this.controllers.map((controller) => controller.update(dt));
-    this.race.update(dt, this.karts, inputs, this.trackQuery);
-
-    // Items run after the karts move, using this tick's standings.
-    const positions = new Map(
-      this.race.standings(this.karts).map((row) => [row.kart.id, row.position]),
-    );
-    this.items.update(dt, this.karts, inputs, this.trackQuery, positions);
-
-    if (this.race.phase === 'finished') {
-      this.showResults();
-    }
-
     this.input.endTick();
   }
 
   /** Render one frame. */
   render(alpha: number, frameDt: number): void {
-    this.view.syncItems(this.items.renderState, frameDt);
+    if (!this.raceLoaded) return;
+    this.view.syncItems(this.items!.renderState, frameDt);
     this.view.render(this.karts, this.player, alpha, frameDt, this.input.isDown('lookBack'));
-    if (this.state !== 'results') this.updateHud();
+    if (this.state === 'countdown' || this.state === 'racing') this.updateHud();
   }
 
   dispose(): void {
     window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('keydown', this.onAnyKey);
     this.input.detach();
     this.hud.dispose();
     this.results.dispose();
     this.pause.dispose();
+    this.title.dispose();
+    this.mainMenu.dispose();
+    this.setupScreen.dispose();
+    this.controlsScreen.dispose();
+    this.gpScreens.dispose();
     this.view.dispose();
   }
 
-  private isPaused(): boolean {
-    return this.state === 'paused';
+  // --- Race lifecycle -------------------------------------------------------
+
+  /**
+   * Build and start a race on a track: track meshes, karts on the grid
+   * (slot i goes to kart `gridOrder[i]`), controllers, race and items.
+   */
+  private beginRace(def: TrackDef, gridOrder: readonly number[]): void {
+    this.trackDef = def;
+    this.lastGridOrder = gridOrder;
+    this.spline = new Spline(def.points);
+    this.trackQuery = new SplineTrackQuery(def, this.spline);
+
+    this.view.loadTrack(def, this.spline);
+    this.view.clearKarts();
+    this.colors = [
+      CONFIG.player.palette[this.setupScreen.colorIndexOf] ?? CONFIG.player.color,
+      ...CONFIG.ai.roster.map((r) => r.color),
+    ];
+    for (const color of this.colors) this.view.addKart(color);
+
+    const total = this.karts.length;
+    for (let slot = 0; slot < total; slot++) {
+      const kart = this.karts.find((k) => k.id === gridOrder[slot]);
+      if (!kart) throw new Error(`beginRace: no kart for grid slot ${slot}`);
+      const grid = this.spline.gridPosition(slot, total);
+      kart.resetTo(grid.x, grid.y, grid.z, grid.heading);
+    }
+
+    this.raceCount++;
+    this.race = new Race(
+      this.karts,
+      def.laps,
+      this.karts.map((kart) => this.gridT(kart)),
+    );
+    this.createControllers();
+    this.items = new ItemSystem(
+      def.itemBoxRows,
+      this.spline,
+      new Rng(ITEM_SEED_BASE + this.raceCount),
+    );
+
+    this.prevSpinning = false;
+    this.prevLap = 0;
+    this.results.hide();
+    this.gpScreens.hide();
+    this.hud.setTrackPath(this.spline.samples.map((s) => s.pos));
+    this.hud.show(true);
+    this.setState('countdown');
+    this.view.snapBehind(this.player.renderState(1));
+    console.info(`[game] state -> countdown (track: ${def.name}, mode: ${this.mode})`);
   }
 
-  /** Reset every kart to its grid slot (player keeps `playerGridSlot`). */
-  private placeKartsOnGrid(playerSlot: number, totalSlots: number): void {
-    let aiIndex = 0;
-    for (let slot = 0; slot < totalSlots; slot++) {
-      const kart = slot === playerSlot ? this.player : this.karts[1 + aiIndex++]!;
-      const grid = this.spline.gridPosition(slot, totalSlots);
-      kart.resetTo(grid.x, grid.y, grid.z, grid.heading);
+  /** Single Race grid: player at its fixed slot, AI in roster order. */
+  private singleRaceGridOrder(): readonly number[] {
+    const order: number[] = [];
+    let ai = 1;
+    for (let slot = 0; slot < this.karts.length; slot++) {
+      order.push(slot === CONFIG.ai.playerGridSlot ? 0 : ai++);
+    }
+    return order;
+  }
+
+  private startFromSetup(): void {
+    this.setupScreen.hide();
+    if (this.mode === 'gp') {
+      this.cupCount++;
+      this.gp = new GrandPrix(
+        TRACKS.map((t) => t.id),
+        this.karts.map((k) => k.id),
+        new Rng(CONFIG.gp.seedBase + this.cupCount),
+      );
+      this.beginRace(trackById(this.gp.trackIds[0]!), this.gp.gridOrder());
+    } else {
+      this.gp = null;
+      this.beginRace(TRACKS[this.setupScreen.trackIndexOf]!, this.singleRaceGridOrder());
     }
   }
 
-  private gridT(kart: Kart): number {
-    // The tracker seed is the kart's own arc position: the grid sits behind
-    // the line, so the first crossing starts lap 1 for every kart.
-    const n = this.spline.nearest(kart.x, kart.z);
-    return n.t;
+  private openSetup(mode: Mode): void {
+    this.mode = mode;
+    this.mainMenu.hide();
+    this.results.hide();
+    this.setupScreen.setBestLaps(loadBestLaps());
+    this.setupScreen.show(mode);
+    this.setState('setup');
   }
 
-  private createRace(): Race {
-    return new Race(
-      this.karts,
-      testOval.laps,
-      this.karts.map((kart) => this.gridT(kart)),
-    );
+  private gotoMenu(): void {
+    this.results.hide();
+    this.gpScreens.hide();
+    this.hud.show(false);
+    this.gp = null;
+    this.mainMenu.show();
+    this.setState('menu');
+  }
+
+  private raceTick(dt: number): void {
+    if (this.input.justPressed('pause')) {
+      this.setPaused(true);
+      return;
+    }
+
+    const race = this.race!;
+    const trackQuery = this.trackQuery!;
+    const prevRolling = this.player.itemRollTimer > 0;
+
+    const inputs: KartInput[] = this.controllers.map((controller) => controller.update(dt));
+    race.update(dt, this.karts, inputs, trackQuery);
+
+    // Items run after the karts move, using this tick's standings.
+    const positions = new Map(race.standings(this.karts).map((row) => [row.kart.id, row.position]));
+    this.items!.update(dt, this.karts, inputs, trackQuery, positions);
+
+    this.playRaceSounds(prevRolling);
+
+    if (race.phase === 'finished') {
+      if (this.mode === 'gp') this.finishGpRace();
+      else this.showResults();
+    }
+  }
+
+  private finishGpRace(): void {
+    const gp = this.gp!;
+    const finishOrder = this.race!.standings(this.karts).map((row) => row.kart.id);
+    const newRecord = this.recordBestLap();
+    gp.recordRace(finishOrder);
+
+    const rows = gp.standings().map((row) => {
+      const kart = this.karts.find((k) => k.id === row.kartId)!;
+      return {
+        name: kart.name,
+        color: this.colors[this.karts.indexOf(kart)]!,
+        points: row.points,
+        isPlayer: kart === this.player,
+      };
+    });
+
+    if (newRecord) this.setupScreen.setBestLaps(loadBestLaps());
+
+    if (gp.finished) {
+      this.hud.show(false);
+      this.gpScreens.showPodium(rows);
+      this.setState('podium');
+      this.sfx.finish();
+    } else {
+      this.hud.show(false);
+      this.gpScreens.showStandings(rows, gp.raceIndex, gp.totalRaces);
+      this.setState('gpStandings');
+    }
+    console.info(`[game] gp race ${gp.raceIndex}/${gp.totalRaces} recorded`);
+  }
+
+  private showResults(): void {
+    if (this.state === 'results') return;
+    const newRecord = this.recordBestLap();
+    if (newRecord) this.setupScreen.setBestLaps(loadBestLaps());
+
+    const state = this.race!.stateOf(this.player);
+    const standing = this.race!.standings(this.karts).find((row) => row.kart === this.player)!;
+    this.results.show({
+      position: standing.position,
+      totalKarts: this.karts.length,
+      totalTime: state.finishTime ?? this.race!.time,
+      bestLap: state.bestLap,
+      lapTimes: state.lapTimes,
+      newRecord,
+    });
+    this.setState('results');
+    this.sfx.finish();
+    console.info('[game] state -> results');
+  }
+
+  /** Store the player's best lap of this race; true when it is a record. */
+  private recordBestLap(): boolean {
+    const bestLap = this.race!.stateOf(this.player).bestLap;
+    if (bestLap === null || this.trackDef === null) return false;
+    return saveBestLap(this.trackDef.id, bestLap);
   }
 
   private createControllers(): void {
     const rng = new Rng(AI_SEED_BASE + this.raceCount);
-    const playerProgress = (): number => this.race.stateOf(this.player).tracker.progress;
+    const race = this.race!;
+    const playerProgress = (): number => race.stateOf(this.player).tracker.progress;
     this.controllers = [
       new PlayerController(this.input),
       ...this.karts.slice(1).map(
         (kart) =>
           new AIController({
             kart,
-            track: this.trackQuery,
+            track: this.trackQuery!,
             rng,
+            difficulty: this.setupScreen.difficultyOf,
             playerProgress,
-            ownProgress: () => this.race.stateOf(kart).tracker.progress,
+            ownProgress: () => race.stateOf(kart).tracker.progress,
           }),
       ),
     ];
   }
 
-  private createItems(): ItemSystem {
-    return new ItemSystem(
-      testOval.itemBoxRows,
-      this.spline,
-      new Rng(ITEM_SEED_BASE + this.raceCount),
-    );
+  private gridT(kart: Kart): number {
+    // The tracker seed is the kart's own arc position: the grid sits behind
+    // the line, so the first crossing starts lap 1 for every kart.
+    const n = this.spline!.nearest(kart.x, kart.z);
+    return n.t;
   }
 
-  private restartRace(): void {
-    this.raceCount++;
-    this.placeKartsOnGrid(CONFIG.ai.playerGridSlot, 1 + CONFIG.ai.count);
-    this.race = this.createRace();
-    this.createControllers();
-    this.items = this.createItems();
-    this.results.hide();
-    this.state = 'countdown';
-    this.view.snapBehind(this.player.renderState(1));
-    console.info('[game] state -> countdown (restart)');
+  // --- Audio ------------------------------------------------------------------
+
+  private playRaceSounds(prevRolling: boolean): void {
+    const race = this.race!;
+    const player = this.player;
+    this.sfx.countdownBeep(race.countdownDisplay());
+    this.sfx.setEngine(Math.abs(player.speed) / CONFIG.kart.maxSpeed, player.boosting);
+    this.sfx.setDrift(player.drifting, player.driftLevel);
+
+    if (player.justBoosted) this.sfx.boost();
+    if (player.justFell) this.sfx.fall();
+    if (player.justRespawned) this.sfx.respawn();
+    if (prevRolling && player.itemRollTimer === 0 && player.item !== null) this.sfx.item();
+    if (this.input.justPressed('useItem') && player.item !== null && player.itemRollTimer === 0) {
+      this.sfx.use();
+    }
+    if (!this.prevSpinning && player.spinning) this.sfx.hit();
+    this.prevSpinning = player.spinning;
+
+    const tracker = race.stateOf(player).tracker;
+    if (tracker.currentLap > this.prevLap) {
+      if (this.prevLap > 0) this.sfx.lap(tracker.onFinalLap);
+      this.prevLap = tracker.currentLap;
+    }
   }
 
-  private showResults(): void {
-    if (this.state === 'results') return;
-    this.state = 'results';
-    const state = this.race.stateOf(this.player);
-    const standing = this.race.standings(this.karts).find((row) => row.kart === this.player)!;
-    this.results.show({
-      position: standing.position,
-      totalKarts: this.karts.length,
-      totalTime: state.finishTime ?? this.race.time,
-      bestLap: state.bestLap,
-      lapTimes: state.lapTimes,
-    });
-    console.info('[game] state -> results');
+  // --- Helpers ----------------------------------------------------------------
+
+  private navigate(delta: number): void {
+    this.sfx.menuTick();
+    switch (this.state) {
+      case 'menu':
+        this.mainMenu.move(delta);
+        break;
+      case 'setup':
+        this.setupScreen.move(delta);
+        break;
+      case 'paused':
+        this.pause.move(delta);
+        break;
+      case 'results':
+        this.results.move(delta);
+        break;
+    }
+  }
+
+  private adjust(delta: number): void {
+    this.sfx.menuTick();
+    this.setupScreen.adjust(delta);
+  }
+
+  private isPaused(): boolean {
+    return this.state === 'paused';
+  }
+
+  private setState(state: GameState): void {
+    this.state = state;
+    console.info(`[game] state -> ${state}`);
   }
 
   private updateHud(): void {
-    const state = this.race.stateOf(this.player);
-    const standing = this.race.standings(this.karts).find((row) => row.kart === this.player)!;
+    const race = this.race!;
+    const state = race.stateOf(this.player);
+    const standing = race.standings(this.karts).find((row) => row.kart === this.player)!;
     this.hud.update({
       position: standing.position,
       totalKarts: this.karts.length,
       lap: state.tracker.currentLap,
       totalLaps: state.tracker.totalLaps,
-      time: this.race.time,
-      countdown: this.race.countdownDisplay(),
+      time: race.time,
+      countdown: race.countdownDisplay(),
       finalLap: state.tracker.onFinalLap,
-      wrongWay: this.race.wrongWay(state),
+      wrongWay: race.wrongWay(state),
       karts: this.karts.map((kart, i) => ({
         x: kart.x,
         z: kart.z,
@@ -330,12 +712,14 @@ export class Game {
     if (paused === this.isPaused()) return;
     if (paused) {
       this.prePauseState = this.state;
-      this.state = 'paused';
+      this.setState('paused');
     } else {
       this.state = this.prePauseState;
+      console.info(`[game] state -> ${this.state} (resumed)`);
     }
     this.input.clear();
     this.pause.setVisible(paused);
+    this.sfx.setSuspended(paused);
     console.info(`[game] ${paused ? 'paused' : 'resumed'}`);
   }
 

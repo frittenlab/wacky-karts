@@ -13,6 +13,10 @@ export interface TrackTheme {
   curbColorA: number;
   curbColorB: number;
   wallColor: number;
+  /** Accent color for boost pads, ramps and edge lights. */
+  accentColor: number;
+  /** Night tracks dim the sun and rely on emissive markings. */
+  night: boolean;
 }
 
 /**
@@ -30,5 +34,14 @@ export interface TrackDef {
   offroadSpeedFactor: number;
   /** Item box rows (§4.3): arc position t and boxes spread across the road. */
   itemBoxRows: readonly { t: number; count: number }[];
+  /** Boost pads (§4.4): arc position t, centered across the road. */
+  boostPads: readonly { t: number }[];
+  /** Jump ramps (§4.4): arc position t of the launch lip. */
+  jumpRamps: readonly { t: number }[];
+  /**
+   * Arc ranges [from, to) without walls (§4.4): karts that leave the road
+   * fall and respawn. Ranges may wrap past t=1.
+   */
+  noWallRanges: readonly { from: number; to: number }[];
   theme: TrackTheme;
 }

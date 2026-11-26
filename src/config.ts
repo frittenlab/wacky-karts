@@ -38,6 +38,10 @@ export const CONFIG = {
     wallRestitution: 0.35,
     /** Fraction of speed lost on a wall hit. */
     wallSpeedCut: 0.4,
+    /** Gravity while airborne (u/s^2; jump ramps, §4.4). */
+    gravity: 22,
+    /** Steering authority multiplier while airborne. */
+    airSteerMul: 0.35,
   },
 
   drift: {
@@ -68,6 +72,8 @@ export const CONFIG = {
     name: 'Player',
     /** Player kart body colour. Look data: consumed by render/ and ui/ only. */
     color: 0xe0503c,
+    /** Colour choices on the setup screen (M6); index 0 is the default. */
+    palette: [0xe0503c, 0x4d6bff, 0x9df26e, 0xffd23e, 0xff7ad9, 0x7dffb0, 0xff8c42, 0xf0f0f0],
   },
 
   items: {
@@ -160,6 +166,8 @@ export const CONFIG = {
     lookaheadMax: 15,
     /** Racing line: max lateral offset as a fraction of half road width. */
     lateralMax: 0.6,
+    /** Fraction of half-width the AI pursuit target may reach (hairpins). */
+    targetEdgeFrac: 0.8,
     /** Smooth line wobble: amplitude (fraction of lateralMax) and period (s). */
     wobbleAmp: 0.3,
     wobblePeriodSec: [7, 13],
@@ -218,6 +226,44 @@ export const CONFIG = {
     finalLapBannerSec: 3.0,
   },
 
+  gp: {
+    /** Points for race places 1..N (PLAN.md §4.7). */
+    pointsTable: [15, 12, 10, 8, 6, 4, 2, 1],
+    /** Base RNG seed for the GP cup (grid shuffle, +1 per cup). */
+    seedBase: 0xc0ffee,
+  },
+
+  pads: {
+    /** Boost seconds granted by a boost pad (§4.4). */
+    boostSec: 1.0,
+    /** Pad width as a fraction of the road width at its t (§4.4). */
+    widthFrac: 0.6,
+    /** Physics trigger-zone length along the track (u). */
+    zoneLength: 4,
+  },
+
+  ramps: {
+    /** Vertical launch speed = speed * factor, clamped (§4.4 jumps). */
+    launchFactor: 0.32,
+    minVy: 2.5,
+    maxVy: 11,
+    /** Physics trigger-zone length along the track (u). */
+    zoneLength: 4,
+    /** Ramp width as a fraction of the road width. */
+    widthFrac: 0.8,
+    /** Visual height of the launch lip (u). */
+    lipHeight: 0.9,
+  },
+
+  fall: {
+    /** How far below the road a kart must sink before respawning (u). */
+    depth: 4,
+    /** Respawn delay after falling off (s; PLAN.md §4.4). */
+    respawnSec: 1.5,
+    /** Speed kept after respawning (speed penalty, §4.4). */
+    speedAfter: 0,
+  },
+
   camera: {
     boostFovMul: 1.1,
     distance: 7.5,
@@ -236,5 +282,17 @@ export const CONFIG = {
     shadowMapSize: 2048,
     /** Half-extent of the shadow camera box around the player (u). */
     shadowArea: 45,
+  },
+
+  audio: {
+    /** Master output gain (0..1). */
+    masterGain: 0.5,
+    /** Engine loop: base pitch (Hz) and pitch range with speed. */
+    engineBaseHz: 55,
+    engineRangeHz: 130,
+    engineGain: 0.08,
+    /** Countdown beep frequency (Hz); the GO beep is one octave up. */
+    beepHz: 440,
+    goBeepHz: 880,
   },
 } as const;
