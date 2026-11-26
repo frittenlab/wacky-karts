@@ -44,4 +44,5 @@ export const meadowLoop: TrackDef = {
     accentColor: 0x4dd8ff,
     night: false,
   },
+  scenery: 'forest',
 };

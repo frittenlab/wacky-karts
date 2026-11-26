@@ -2,6 +2,70 @@
 
 Format: one line of context, one line of decision.
 
+## M8 - Polish
+
+- **Context:** A full 8-kart roster allocated ~64 geometries and 24
+  materials per race (12 meshes per kart), and `clearKarts` never freed the
+  kart-model resources - GPU memory grew across GP rounds.
+  **Decision:** Kart-model geometries and the shared dark/skin materials
+  are module-level singletons in `render/kartModel.ts`, body materials are
+  cached per colour (the palette is small and fixed). Nothing per-kart
+  remains to dispose; the resources live for the page lifetime. Draw calls
+  drop accordingly and the leak is gone by construction.
+
+- **Context:** Edge-light posts (up to ~22 on Neon Skyway) and the new
+  roadside scenery would otherwise be one `THREE.Mesh` each.
+  **Decision:** Both use `THREE.InstancedMesh`: lights as one mesh per
+  track, scenery as one mesh per prop kind (~150 props ≈ 2 draw calls).
+  Scenery geometries are module-level shared; the `loadTrack` disposal
+  pass skips geometries flagged `userData.sharedGeometry` (the per-track
+  materials are still freed).
+
+- **Context:** The tracks had no scenery at all, which read as bare.
+  **Decision:** New `render/scenery.ts`: a pure, seeded, unit-tested
+  planner (`planScenery` - rejection-samples props into the band beyond
+  the wall line, verifying clearance against the _whole_ spline because
+  tracks fold back near themselves) plus the instanced builder. Track
+  definitions gained an optional `scenery: 'forest' | 'desert' | 'neon'`
+  style; the seed is an FNV-1a hash of the track id, so every load is
+  identical. Props stand on the ground plane (y = -0.05), which is correct
+  for elevated sections too - trees below a skyway read as ground level.
+
+- **Context:** three 0.187 removed `PCFSoftShadowMap`; using it logged a
+  warning on every startup.
+  **Decision:** Switch to `PCFShadowMap` (the supported filter, and
+  cheaper). Also moved the pixel-ratio cap (2) into
+  `CONFIG.renderer.maxPixelRatio` - it was the last magic render number.
+
+- **Context:** A 60 fps target needs both measurement and a fallback for
+  slow devices.
+  **Decision:** New pure `core/perf.ts` `FpsMonitor`: rolling 60-frame
+  average, FPS readout in the HUD (throttled to 2 Hz), and adaptive device
+  pixel ratio - steps of 0.25 down to `minDpr` after a 2 s slow trend
+  (>20 ms avg), back up towards the cap under 15 ms, with a 4 s cool-down
+  and no trends evaluated until the window is full (startup jank ignored).
+  Unit-tested in `tests/perf.test.ts`.
+
+- **Context:** M8 asks for AI difficulty / item balance tuning, but there
+  was no way to measure it headlessly.
+  **Decision:** `tests/ai-sim.test.ts` runs complete all-AI races on all
+  three tracks × three difficulties through the real `Race` + `ItemSystem`
+  wiring. The measured numbers were already healthy (every kart finishes,
+  zero falls, spins 8-15 per race, clean difficulty separation: hard
+  leaders ~17-21% ahead of easy), so **no config tuning was changed** - the
+  harness is the deliverable and guards future regressions.
+
+- **Context:** The M8 done-when is "no console errors during a full GP",
+  but a real GP is ~4 minutes - too slow for the per-milestone smoke gate.
+  **Decision:** Split Playwright into a `smoke` project (unchanged, runs
+  every milestone) and a `gp` project (`npm run smoke:gp`): one soak test
+  that runs a complete 3-race GP with the player kart driven by a new
+  dev-only `window.__game.setAutopilot(true)` hook (the same AIController
+  as the opponents, same difficulty as the setup screen). Asserts the cup
+  reaches the podium and zero console/page errors. Measured ~25 fps under
+  headless SwiftShader (software rendering) while the fixed-step sim kept
+  real-time pace; real GPUs run far higher.
+
 ## M7 - Container and Helm
 
 - **Context:** PLAN.md §2 names `node:22-alpine` and
@@ -49,12 +113,12 @@ Format: one line of context, one line of decision.
 
 - **Context:** The M7 smoke gate surfaced a flaky test that turned out to
   be a real physics bug: `resolveCollisions` applied the flat
-  `collision.speedLoss` fraction to both karts on *every tick* they stayed
+  `collision.speedLoss` fraction to both karts on _every tick_ they stayed
   overlapped, so an AI kart pressing the player's rear bumper cancelled
   the player's throttle gain each tick and pinned both at ~2.7 u/s
   indefinitely (an accelerating kart could never break out of a rear-end
   lock).
-  **Decision:** Apply the speed loss only when a bump *begins* (the pair
+  **Decision:** Apply the speed loss only when a bump _begins_ (the pair
   was not touching after the previous tick), tracked via a
   `touchingPairs` id-pair set in `Race`. Sustained contact now behaves
   like bump-drafting: the push-apart still transfers position each tick,

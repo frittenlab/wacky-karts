@@ -82,6 +82,8 @@ export class Game {
   /** Grid order of the running race: slot index -> kart id. */
   private lastGridOrder: readonly number[] = [];
   private raceCount = 0;
+  /** Dev-only: the player kart is AI-driven (M8 full-GP soak test). */
+  private autopilot = false;
 
   // --- Grand Prix state ----------------------------------------------------
   private gp: GrandPrix | null = null;
@@ -257,6 +259,24 @@ export class Game {
    */
   debugFinishRace(): void {
     if (this.race) this.race.phase = 'finished';
+  }
+
+  /**
+   * Dev-only hook for the full-GP soak test (M8): hand the player kart to
+   * an AI controller so a whole Grand Prix can run unattended in a
+   * headless browser. Applies to the current race (if any) and to every
+   * race started afterwards.
+   */
+  setAutopilot(enabled: boolean): void {
+    this.autopilot = enabled;
+    if (this.race && (this.state === 'countdown' || this.state === 'racing')) {
+      this.createControllers();
+    }
+  }
+
+  /** Smoothed frames per second (smoke-test helper; M8). */
+  get fps(): number {
+    return this.view.fps;
   }
 
   // --- Simulation -----------------------------------------------------------
@@ -617,7 +637,18 @@ export class Game {
     const race = this.race!;
     const playerProgress = (): number => race.stateOf(this.player).tracker.progress;
     this.controllers = [
-      new PlayerController(this.input),
+      // Dev-only autopilot (M8 full-GP soak test): the player kart is
+      // driven by the same AI as the opponents.
+      this.autopilot
+        ? new AIController({
+            kart: this.player,
+            track: this.trackQuery!,
+            rng,
+            difficulty: this.setupScreen.difficultyOf,
+            playerProgress,
+            ownProgress: playerProgress,
+          })
+        : new PlayerController(this.input),
       ...this.karts.slice(1).map(
         (kart) =>
           new AIController({
@@ -724,6 +755,7 @@ export class Game {
       item: this.player.item,
       itemUses: this.player.itemUses,
       itemRolling: this.player.itemRollTimer > 0,
+      fps: this.view.fps,
     });
   }
 

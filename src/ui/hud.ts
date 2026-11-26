@@ -46,6 +46,8 @@ export interface HudState {
   itemUses: number;
   /** True during the 1 s roll animation after a box pickup. */
   itemRolling: boolean;
+  /** Smoothed frames per second (M8 performance readout). */
+  fps: number;
 }
 
 function ordinal(n: number): string {
@@ -92,6 +94,9 @@ export class Hud {
   private readonly itemUsesEl: HTMLElement;
   private readonly minimap: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
+  private readonly fpsEl: HTMLElement;
+  /** Timestamp of the last FPS readout refresh (throttled). */
+  private fpsShownAt = 0;
 
   /** Minimap track path in canvas coordinates, set once by setTrackPath. */
   private trackPath: readonly { x: number; y: number }[] = [];
@@ -110,6 +115,7 @@ export class Hud {
       <div class="hud-drift" hidden><span class="pip"></span><span class="pip"></span><span class="pip"></span></div>
       <div class="hud-item" hidden><span class="hud-item-label"></span><span class="hud-item-uses" hidden></span></div>
       <canvas class="hud-minimap" width="200" height="200"></canvas>
+      <div class="hud-fps" hidden></div>
     `;
     container.appendChild(this.root);
 
@@ -127,6 +133,7 @@ export class Hud {
     if (!minimap) throw new Error('Hud: minimap canvas missing');
     this.minimap = minimap;
     this.ctx = minimap.getContext('2d');
+    this.fpsEl = this.require('.hud-fps');
   }
 
   /**
@@ -215,6 +222,18 @@ export class Hud {
       const uses = rolling ? 0 : state.itemUses;
       this.itemUsesEl.hidden = uses <= 1;
       this.itemUsesEl.textContent = `x${uses}`;
+    }
+
+    // FPS readout (M8): refreshed at most every hudFpsIntervalSec; the
+    // element stays hidden when the interval is 0.
+    const interval = CONFIG.performance.hudFpsIntervalSec;
+    if (interval > 0) {
+      const now = performance.now();
+      if (now - this.fpsShownAt >= interval * 1000) {
+        this.fpsShownAt = now;
+        this.fpsEl.hidden = false;
+        this.fpsEl.textContent = `${Math.round(state.fps)} FPS`;
+      }
     }
 
     this.drawMinimap(state.karts);

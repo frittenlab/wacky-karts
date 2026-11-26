@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
+import { FpsMonitor } from '../core/perf';
 import type { TrackTheme } from '../track/TrackDef';
 
 /**
@@ -16,14 +17,22 @@ export class Renderer {
   private readonly hemi: THREE.HemisphereLight;
   private readonly ambient: THREE.AmbientLight;
   private readonly onResize = (): void => this.resize();
+  /** Frame-time monitor backing the FPS readout + adaptive resolution. */
+  private readonly perf = new FpsMonitor();
+  private pixelRatio: number;
 
   constructor(container: HTMLElement) {
     this.container = container;
     this.webgl = new THREE.WebGLRenderer({ antialias: true });
-    this.webgl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // Adaptive resolution (M8): starts at the device's ratio (capped) and
+    // steps down/up with sustained frame-time trends; see core/perf.ts.
+    this.pixelRatio = Math.min(window.devicePixelRatio, CONFIG.renderer.maxPixelRatio);
+    this.webgl.setPixelRatio(this.pixelRatio);
     this.webgl.setSize(container.clientWidth, container.clientHeight);
     this.webgl.shadowMap.enabled = true;
-    this.webgl.shadowMap.type = THREE.PCFSoftShadowMap;
+    // PCFSoftShadowMap was removed in three 0.187; PCFShadowMap is the
+    // supported soft filter (and the cheaper one of the two).
+    this.webgl.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(this.webgl.domElement);
 
     this.scene.background = new THREE.Color(CONFIG.renderer.clearColor);
@@ -90,6 +99,27 @@ export class Renderer {
     this.sun.position.set(x + 40, 80, z + 25);
     this.sun.target.position.set(x, 0, z);
     this.sun.target.updateMatrixWorld();
+  }
+
+  /** Smoothed frames per second over the monitor window (M8). */
+  get fps(): number {
+    return this.perf.fps;
+  }
+
+  /**
+   * Feed one rendered frame to the performance monitor and apply a new
+   * device pixel ratio when a sustained trend warrants it (M8).
+   */
+  tickPerformance(frameDt: number): void {
+    this.perf.push(frameDt);
+    const next = this.perf.recommendedDpr(
+      this.pixelRatio,
+      Math.min(window.devicePixelRatio, CONFIG.renderer.maxPixelRatio),
+    );
+    if (next !== this.pixelRatio) {
+      this.pixelRatio = next;
+      this.webgl.setPixelRatio(next);
+    }
   }
 
   render(): void {

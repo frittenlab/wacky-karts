@@ -157,6 +157,17 @@ canvas {
   opacity: 0.92;
 }
 
+.hud-fps {
+  position: absolute;
+  right: 32px;
+  bottom: 208px;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.7);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+
 .hud-countdown {
   position: absolute;
   left: 50%;

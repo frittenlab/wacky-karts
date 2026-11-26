@@ -3,6 +3,7 @@ import { CONFIG } from '../config';
 import type { Spline, SplineSample } from '../track/spline';
 import type { TrackDef } from '../track/TrackDef';
 import { tInRange, trackZones } from '../track/TrackQuery';
+import { SCENERY_GROUND_Y, buildSceneryForTrack } from './scenery';
 
 /**
  * Builds all track meshes from a TrackDef + Spline (PLAN.md §4.4): road
@@ -158,7 +159,7 @@ export function buildTrack(def: TrackDef, spline: Spline): THREE.Group {
     new THREE.MeshStandardMaterial({ color: theme.groundColor, roughness: 1 }),
   );
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.05;
+  ground.position.y = SCENERY_GROUND_Y;
   ground.receiveShadow = true;
   group.add(ground);
 
@@ -255,7 +256,8 @@ export function buildTrack(def: TrackDef, spline: Spline): THREE.Group {
   }
 
   // Edge lights along no-wall sections (§4.4): small emissive posts warn of
-  // the drop before the wall line would have been.
+  // the drop before the wall line would have been. One InstancedMesh for
+  // every post (M8): a single draw call instead of one per post.
   if (zones.noWall.length > 0) {
     const lightMat = new THREE.MeshStandardMaterial({
       color: theme.accentColor,
@@ -264,17 +266,29 @@ export function buildTrack(def: TrackDef, spline: Spline): THREE.Group {
     });
     const lightGeo = new THREE.BoxGeometry(0.3, 0.7, 0.3);
     const spacing = 8 / spline.totalLength;
+    const posts: { x: number; y: number; z: number }[] = [];
     for (const zone of zones.noWall) {
       for (let t = zone.from; t < zone.to; t += spacing) {
         for (const side of [-1, 1]) {
           const p = spline.getPointAt(t);
           const off = side * (p.width / 2 + CONFIG.track.wallMargin * 0.5);
-          const post = new THREE.Mesh(lightGeo, lightMat);
-          post.position.set(p.pos.x + p.normal.x * off, p.pos.y + 0.35, p.pos.z + p.normal.z * off);
-          group.add(post);
+          posts.push({
+            x: p.pos.x + p.normal.x * off,
+            y: p.pos.y + 0.35,
+            z: p.pos.z + p.normal.z * off,
+          });
         }
       }
     }
+    const lights = new THREE.InstancedMesh(lightGeo, lightMat, posts.length);
+    const dummy = new THREE.Object3D();
+    posts.forEach((post, i) => {
+      dummy.position.set(post.x, post.y, post.z);
+      dummy.updateMatrix();
+      lights.setMatrixAt(i, dummy.matrix);
+    });
+    lights.instanceMatrix.needsUpdate = true;
+    group.add(lights);
   }
 
   // Start line: a light strip across the road at t=0.
@@ -288,6 +302,9 @@ export function buildTrack(def: TrackDef, spline: Spline): THREE.Group {
   // Tip the plane flat (X), then yaw it to align with the track (Y).
   startLine.quaternion.setFromEuler(new THREE.Euler(-Math.PI / 2, startHeading, 0, 'YXZ'));
   group.add(startLine);
+
+  // Roadside scenery (M8): planned off-road, instanced per prop kind.
+  group.add(buildSceneryForTrack(def, spline));
 
   return group;
 }

@@ -44,4 +44,5 @@ export const duneCanyon: TrackDef = {
     accentColor: 0xffd24d,
     night: false,
   },
+  scenery: 'desert',
 };

@@ -12,7 +12,8 @@
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "smoke": "playwright test"
+    "smoke": "playwright test --project=smoke",
+    "smoke:gp": "playwright test --project=gp"
   },
   "dependencies": {
     "three": "0.187.0"

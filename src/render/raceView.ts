@@ -76,7 +76,9 @@ export class RaceView {
       this.renderer.remove(this.trackGroup);
       this.trackGroup.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
+          // Scenery instanced meshes share module-level geometries across
+          // track loads (M8); only per-track geometry is freed here.
+          if (!obj.userData.sharedGeometry) obj.geometry.dispose();
           const mat = obj.material;
           if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
           else mat.dispose();
@@ -113,6 +115,11 @@ export class RaceView {
   /** Snap the camera behind a kart (race start / restart). */
   snapBehind(state: KartRenderState): void {
     this.chaseCamera.snapBehind(state);
+  }
+
+  /** Smoothed frames per second (M8 performance readout). */
+  get fps(): number {
+    return this.renderer.fps;
   }
 
   /** Sync item-entity meshes (boxes, oil slicks, orbs) for one frame. */
@@ -193,6 +200,7 @@ export class RaceView {
     camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-8 * frameDt));
     camera.updateProjectionMatrix();
 
+    this.renderer.tickPerformance(frameDt);
     this.renderer.render();
   }
 

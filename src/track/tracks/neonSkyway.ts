@@ -44,4 +44,5 @@ export const neonSkyway: TrackDef = {
     accentColor: 0x4dffe0,
     night: true,
   },
+  scenery: 'neon',
 };

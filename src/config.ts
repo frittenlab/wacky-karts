@@ -282,6 +282,46 @@ export const CONFIG = {
     shadowMapSize: 2048,
     /** Half-extent of the shadow camera box around the player (u). */
     shadowArea: 45,
+    /** Upper bound for the (adaptive) device pixel ratio. */
+    maxPixelRatio: 2,
+  },
+
+  /** Adaptive resolution + FPS readout (PLAN.md §7 M8 performance pass). */
+  performance: {
+    /** Frames averaged for the FPS readout and trend detection. */
+    fpsWindowFrames: 60,
+    /** Above this average frame time (ms) the pixel ratio steps down. */
+    slowFrameMs: 20,
+    /** Below this average frame time (ms) it may step back up. */
+    fastFrameMs: 15,
+    /** Seconds a trend must persist before the ratio changes. */
+    trendSec: 2,
+    /** Seconds after a change before another is considered. */
+    coolDownSec: 4,
+    /** Pixel-ratio step size and floor. */
+    dprStep: 0.25,
+    minDpr: 1,
+    /** FPS readout refresh interval (s); 0 hides the readout. */
+    hudFpsIntervalSec: 0.5,
+  },
+
+  /** Instanced roadside scenery (PLAN.md §7 M8; render/scenery.ts). */
+  scenery: {
+    /** Placement attempts per track (rejection-sampled to clear the road). */
+    count: 150,
+    /** Distance beyond the wall line where props may stand (u). */
+    minClearance: 2,
+    /** Maximum lateral distance from the road centre-line (u). */
+    maxLateral: 32,
+    /** Scale range of a prop (uniform, per instance). */
+    minScale: 0.7,
+    maxScale: 1.5,
+    /** Fixed prop colours; pylons/antennas take the track accent colour. */
+    colors: {
+      tree: 0x2e7d32,
+      rock: 0x8d8d93,
+      cactus: 0x3f8f4a,
+    },
   },
 
   audio: {

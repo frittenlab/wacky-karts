@@ -370,4 +370,4 @@ Performance pass (60 fps target, instancing), tuning (AI difficulty, item balanc
 - [x] M5 Items
 - [x] M6 Tracks, menus, Grand Prix
 - [x] M7 Container and Helm
-- [ ] M8 Polish
+- [x] M8 Polish

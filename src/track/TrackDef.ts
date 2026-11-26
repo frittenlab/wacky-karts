@@ -43,5 +43,14 @@ export interface TrackDef {
    * fall and respawn. Ranges may wrap past t=1.
    */
   noWallRanges: readonly { from: number; to: number }[];
+  /**
+   * Roadside scenery set (M8, render/scenery.ts): drives which instanced
+   * props are placed around the track. Optional so minimal test tracks
+   * stay terse; defaults to 'forest'.
+   */
+  scenery?: SceneryStyle;
   theme: TrackTheme;
 }
+
+/** Prop families for planScenery/buildScenery (render layer, §4.9). */
+export type SceneryStyle = 'forest' | 'desert' | 'neon';
