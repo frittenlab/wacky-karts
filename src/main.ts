@@ -11,7 +11,7 @@ try {
   const game = new Game(container);
   const stop = startLoop({
     update: (dt) => game.update(dt),
-    render: (alpha) => game.render(alpha),
+    render: (alpha, frameDt) => game.render(alpha, frameDt),
   });
 
   window.addEventListener('beforeunload', () => {

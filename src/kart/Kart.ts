@@ -1,0 +1,218 @@
+import { CONFIG } from '../config';
+import { clamp, damp, lerp, lerpAngle } from '../core/math';
+import type { NearestPoint } from '../track/spline';
+
+/** Per-tick control input for one kart, produced by a controller. */
+export interface KartInput {
+  /** -1 (brake/reverse) .. 0 .. 1 (accelerate). */
+  throttle: number;
+  /** -1 (left) .. 1 (right). */
+  steer: number;
+  drift: boolean;
+  useItem: boolean;
+}
+
+/** Anything that can drive a kart: the player or an AI (M4). */
+export interface KartController {
+  update(dt: number): KartInput;
+}
+
+/** The slice of track data kart physics needs (implemented by TrackQuery.ts). */
+export interface TrackQuery {
+  nearest(x: number, z: number, hint?: number): NearestPoint;
+  readonly offroadSpeedFactor: number;
+}
+
+export interface KartOptions {
+  id: number;
+  name: string;
+  color: number;
+}
+
+export interface KartRenderState {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  steerAngle: number;
+}
+
+/**
+ * Arcade kart physics (PLAN.md §4.2). Pure simulation state - no three.js.
+ *
+ * The kart stores its previous-tick position so the renderer can interpolate
+ * with the fixed-timestep alpha.
+ */
+export class Kart {
+  readonly id: number;
+  readonly name: string;
+  readonly color: number;
+
+  x = 0;
+  y = 0;
+  z = 0;
+  /** Heading in radians; forward = (sin h, 0, cos h). */
+  heading = 0;
+  /** Forward speed (u/s); negative when reversing. */
+  speed = 0;
+  /** Sideways speed along the kart's right axis (u/s). */
+  lateralVel = 0;
+  /** Smoothed steering angle, [-1, 1]. */
+  steerAngle = 0;
+  offRoad = false;
+  airborne = false;
+
+  /** Hint for the nearest-point query; updated every tick. */
+  private nearestIndex = 0;
+  private prevX = 0;
+  private prevY = 0;
+  private prevZ = 0;
+  private prevHeading = 0;
+
+  constructor(options: KartOptions) {
+    this.id = options.id;
+    this.name = options.name;
+    this.color = options.color;
+  }
+
+  /** Place the kart (e.g. on the start grid) without interpolating. */
+  resetTo(x: number, y: number, z: number, heading: number): void {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+    this.heading = heading;
+    this.speed = 0;
+    this.lateralVel = 0;
+    this.steerAngle = 0;
+    this.prevX = x;
+    this.prevY = y;
+    this.prevZ = z;
+    this.prevHeading = heading;
+    this.nearestIndex = 0;
+  }
+
+  /** Advance the simulation by one fixed tick. */
+  update(dt: number, input: KartInput, track: TrackQuery): void {
+    // Snapshot for render interpolation.
+    this.prevX = this.x;
+    this.prevY = this.y;
+    this.prevZ = this.z;
+    this.prevHeading = this.heading;
+
+    // --- Steering ---------------------------------------------------------
+    // Convention: steer +1 = right, -1 = left. Positive yaw (heading increase)
+    // rotates the forward vector to the LEFT in this coordinate frame, so the
+    // yaw rate is negated.
+    this.steerAngle = damp(
+      this.steerAngle,
+      clamp(input.steer, -1, 1),
+      CONFIG.kart.steerResponse,
+      dt,
+    );
+    const speedAbs = Math.abs(this.speed);
+    const authority =
+      clamp(speedAbs / CONFIG.kart.steerSpeedRampup, 0, 1) /
+      (1 + speedAbs / CONFIG.kart.turnDampSpeed);
+    const dir = this.speed >= 0 ? 1 : -1;
+    this.heading -= this.steerAngle * CONFIG.kart.turnRate * authority * dir * dt;
+
+    // --- Surface ----------------------------------------------------------
+    let nearest = track.nearest(this.x, this.z, this.nearestIndex);
+    this.nearestIndex = nearest.index;
+    const roadHalf = nearest.width / 2;
+    this.offRoad = Math.abs(nearest.lateral) > roadHalf;
+    const effMax = CONFIG.kart.maxSpeed * (this.offRoad ? track.offroadSpeedFactor : 1);
+
+    // --- Longitudinal -----------------------------------------------------
+    if (input.throttle > 0) {
+      const ease = 1 - clamp(this.speed / Math.max(effMax, 0.01), 0, 1);
+      this.speed += CONFIG.kart.engineAccel * ease * dt;
+    } else if (input.throttle < 0) {
+      if (this.speed > 0.1) {
+        this.speed = Math.max(0, this.speed - CONFIG.kart.brakeDecel * dt);
+      } else {
+        this.speed = Math.max(
+          -CONFIG.kart.reverseMaxSpeed,
+          this.speed - CONFIG.kart.reverseAccel * dt,
+        );
+      }
+    } else {
+      const drag = CONFIG.kart.coastDrag * dt;
+      this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), drag);
+    }
+    // Off-road overspeed bleeds off quickly instead of clamping instantly.
+    if (this.speed > effMax) {
+      this.speed = Math.max(effMax, this.speed - CONFIG.kart.offroadDrag * dt);
+    }
+
+    // --- Lateral grip -----------------------------------------------------
+    this.lateralVel *= Math.exp(-CONFIG.kart.lateralGrip * dt);
+
+    // --- Integrate --------------------------------------------------------
+    const fx = Math.sin(this.heading);
+    const fz = Math.cos(this.heading);
+    const rx = -fz;
+    const rz = fx;
+    this.x += (fx * this.speed + rx * this.lateralVel) * dt;
+    this.z += (fz * this.speed + rz * this.lateralVel) * dt;
+
+    // --- Ground height ----------------------------------------------------
+    nearest = track.nearest(this.x, this.z, this.nearestIndex);
+    this.nearestIndex = nearest.index;
+    if (!this.airborne) {
+      this.y = nearest.pos.y;
+    }
+
+    // --- Walls (PLAN.md §4.2) ----------------------------------------------
+    const boundary = roadHalf + CONFIG.track.wallMargin;
+    if (Math.abs(nearest.lateral) > boundary) {
+      this.resolveWallHit(nearest, boundary, fx, fz, rx, rz);
+    }
+  }
+
+  /**
+   * Push the kart back inside the wall line, reflect the velocity component
+   * that points into the wall and cut speed by CONFIG.kart.wallSpeedCut.
+   */
+  private resolveWallHit(
+    nearest: NearestPoint,
+    boundary: number,
+    fx: number,
+    fz: number,
+    rx: number,
+    rz: number,
+  ): void {
+    const sign = Math.sign(nearest.lateral);
+    // Push back onto the wall line.
+    this.x = nearest.pos.x + nearest.normal.x * sign * boundary;
+    this.z = nearest.pos.z + nearest.normal.z * sign * boundary;
+    this.y = nearest.pos.y;
+
+    // World velocity.
+    let vx = fx * this.speed + rx * this.lateralVel;
+    let vz = fz * this.speed + rz * this.lateralVel;
+
+    // Reflect the component pointing out of the track.
+    const vn = vx * nearest.normal.x + vz * nearest.normal.z;
+    if (vn * sign > 0) {
+      const k = 1 + CONFIG.kart.wallRestitution;
+      vx -= k * vn * nearest.normal.x;
+      vz -= k * vn * nearest.normal.z;
+    }
+
+    // Back to kart-local axes, with the speed cut applied to forward speed.
+    this.speed = (vx * fx + vz * fz) * (1 - CONFIG.kart.wallSpeedCut);
+    this.lateralVel = vx * rx + vz * rz;
+  }
+
+  /** Interpolated state for rendering between the last two ticks. */
+  renderState(alpha: number): KartRenderState {
+    return {
+      x: lerp(this.prevX, this.x, alpha),
+      y: lerp(this.prevY, this.y, alpha),
+      z: lerp(this.prevZ, this.z, alpha),
+      heading: lerpAngle(this.prevHeading, this.heading, alpha),
+      steerAngle: this.steerAngle,
+    };
+  }
+}

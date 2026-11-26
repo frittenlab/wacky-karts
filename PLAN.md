@@ -363,7 +363,7 @@ Performance pass (60 fps target, instancing), tuning (AI difficulty, item balanc
 ## 9. Progress checklist
 
 - [x] M1 Project skeleton
-- [ ] M2 Drivable kart
+- [x] M2 Drivable kart
 - [ ] M3 Race logic
 - [ ] M4 Drift and AI
 - [ ] M5 Items

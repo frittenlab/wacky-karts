@@ -2,6 +2,38 @@
 
 Format: one line of context, one line of decision.
 
+## M2 - Drivable kart
+
+- **Context:** Kart physics, race logic and AI must be testable without
+  WebGL (PLAN.md §8), but several modules need shared vector/steering math
+  and karts need track queries without importing render code.
+  **Decision:** Added `src/core/math.ts` (clamp/lerp/angle helpers) and
+  `src/track/TrackQuery.ts` (the `TrackQuery` seam) beyond the plan layout.
+
+- **Context:** In a y-up right-handed frame, increasing the heading angle
+  rotates the forward vector to the LEFT; the natural first implementation
+  mapped "steer right" to positive steer and positive yaw, inverting the
+  controls (caught by the follow-controller test).
+  **Decision:** Steer input is +1 = right / -1 = left everywhere; the yaw
+  rate in `Kart.update` is negated, and the front-wheel visual yaw likewise.
+
+- **Context:** The fixed-timestep loop provides an interpolation alpha, but
+  kart state updates discretely at 60 Hz.
+  **Decision:** `Kart` snapshots its previous-tick position; the render layer
+  interpolates via `renderState(alpha)`. The chase camera instead runs on
+  real frame delta (it is presentation, not simulation).
+
+- **Context:** PLAN.md §4.2 says off-road max speed is halved, but an
+  instant clamp looks and feels like hitting glue.
+  **Decision:** Off-road overspeed bleeds off through strong drag
+  (`offroadDrag`) instead of an immediate clamp.
+
+- **Context:** Unit tests need a driver to keep the kart on a curved track
+  while testing longitudinal physics.
+  **Decision:** Tests use a small proportional autopilot (`followSteer`)
+  that steers towards the centerline; it doubles as a sanity check that the
+  physics are drivable at all.
+
 ## M1 - Project skeleton
 
 - **Context:** PLAN.md §3 shows the repo root as `turbo-karts/`, but the work

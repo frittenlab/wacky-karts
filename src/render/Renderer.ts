@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
+import type { TrackTheme } from '../track/TrackDef';
 
 /**
- * Owns the WebGL renderer, scene and camera. M1 shows a lit, rotating cube;
- * TrackBuilder/Kart meshes replace the cube in later milestones.
+ * Owns the WebGL renderer, scene, camera and the shadow-casting sun.
+ * Track and kart meshes are added by the game; this class stays generic.
  */
 export class Renderer {
   readonly scene = new THREE.Scene();
@@ -11,7 +12,7 @@ export class Renderer {
 
   private readonly webgl: THREE.WebGLRenderer;
   private readonly container: HTMLElement;
-  private readonly cube: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
+  private readonly sun: THREE.DirectionalLight;
   private readonly onResize = (): void => this.resize();
 
   constructor(container: HTMLElement) {
@@ -19,6 +20,8 @@ export class Renderer {
     this.webgl = new THREE.WebGLRenderer({ antialias: true });
     this.webgl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.webgl.setSize(container.clientWidth, container.clientHeight);
+    this.webgl.shadowMap.enabled = true;
+    this.webgl.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.webgl.domElement);
 
     this.scene.background = new THREE.Color(CONFIG.renderer.clearColor);
@@ -29,29 +32,41 @@ export class Renderer {
       CONFIG.renderer.near,
       CONFIG.renderer.far,
     );
-    this.camera.position.set(6, 4, 8);
-    this.camera.lookAt(0, 0, 0);
 
-    const ambient = new THREE.AmbientLight(0xffffff, 0.4);
-    this.scene.add(ambient);
+    this.scene.add(new THREE.HemisphereLight(0xdff0ff, 0x50603c, 0.55));
+    this.scene.add(new THREE.AmbientLight(0xffffff, 0.25));
 
-    const sun = new THREE.DirectionalLight(0xffffff, 1.2);
-    sun.position.set(5, 10, 7);
-    this.scene.add(sun);
-
-    this.cube = new THREE.Mesh(
-      new THREE.BoxGeometry(2, 2, 2),
-      new THREE.MeshStandardMaterial({ color: 0xe0503c, flatShading: true }),
-    );
-    this.scene.add(this.cube);
+    this.sun = new THREE.DirectionalLight(0xfff4e0, 1.4);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(CONFIG.renderer.shadowMapSize, CONFIG.renderer.shadowMapSize);
+    const area = CONFIG.renderer.shadowArea;
+    this.sun.shadow.camera.left = -area;
+    this.sun.shadow.camera.right = area;
+    this.sun.shadow.camera.top = area;
+    this.sun.shadow.camera.bottom = -area;
+    this.sun.shadow.camera.near = 10;
+    this.sun.shadow.camera.far = 220;
+    this.scene.add(this.sun);
+    this.scene.add(this.sun.target);
 
     window.addEventListener('resize', this.onResize);
   }
 
-  /** M1 demo only: spin the placeholder cube. */
-  updateDemo(dt: number): void {
-    this.cube.rotation.x += CONFIG.renderer.demoCubeSpinX * dt;
-    this.cube.rotation.y += CONFIG.renderer.demoCubeSpinY * dt;
+  /** Apply a track theme: sky/fog colors. */
+  setTheme(theme: TrackTheme): void {
+    this.scene.background = new THREE.Color(theme.skyColor);
+    this.scene.fog = new THREE.Fog(theme.skyColor, theme.fogNear, theme.fogFar);
+  }
+
+  add(object: THREE.Object3D): void {
+    this.scene.add(object);
+  }
+
+  /** Keep the shadow box centered on the player. */
+  updateShadowTarget(x: number, z: number): void {
+    this.sun.position.set(x + 40, 80, z + 25);
+    this.sun.target.position.set(x, 0, z);
+    this.sun.target.updateMatrixWorld();
   }
 
   render(): void {
@@ -68,8 +83,6 @@ export class Renderer {
 
   dispose(): void {
     window.removeEventListener('resize', this.onResize);
-    this.cube.geometry.dispose();
-    this.cube.material.dispose();
     this.webgl.dispose();
     this.webgl.domElement.remove();
   }

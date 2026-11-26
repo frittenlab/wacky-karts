@@ -13,13 +13,64 @@ export const CONFIG = {
   /** Maximum catch-up ticks per rendered frame before time is dropped. */
   maxCatchUpTicks: 8,
 
+  kart: {
+    /** Forward top speed (units/s). */
+    maxSpeed: 30,
+    reverseMaxSpeed: 8,
+    /** Engine acceleration at standstill (u/s^2); eases off near top speed. */
+    engineAccel: 24,
+    brakeDecel: 34,
+    reverseAccel: 10,
+    /** Rolling drag when coasting (u/s^2). */
+    coastDrag: 7,
+    /** Extra drag pulling speed down to the off-road maximum (u/s^2). */
+    offroadDrag: 30,
+    /** Turn rate at full steer, low speed (rad/s). */
+    turnRate: 2.2,
+    /** Speed at which full steering authority is reached (u/s). */
+    steerSpeedRampup: 5,
+    /** Higher values make full-speed turns wider (u/s). */
+    turnDampSpeed: 60,
+    /** Steer input smoothing (1/s). */
+    steerResponse: 12,
+    /** Sideways velocity decay (1/s). */
+    lateralGrip: 6,
+    wallRestitution: 0.35,
+    /** Fraction of speed lost on a wall hit. */
+    wallSpeedCut: 0.4,
+  },
+
+  track: {
+    samplesPerSegment: 24,
+    /** Runoff distance between road edge and wall (u). */
+    wallMargin: 7,
+    wallHeight: 1.3,
+    curbWidth: 0.7,
+    groundSize: 600,
+    /** Window (in samples) for hinted nearest-point searches. */
+    nearestWindow: 40,
+    /** Start grid: distance of slot 0 behind the line and per-slot spacing (u). */
+    gridStartBack: 8,
+    gridSlotSpacing: 4.5,
+    gridLateralOffset: 2.4,
+  },
+
+  camera: {
+    distance: 7.5,
+    height: 3.4,
+    lookAheadDist: 7,
+    lookAheadHeight: 1.2,
+    /** Position smoothing (1/s). */
+    smoothing: 6,
+  },
+
   renderer: {
     fovDeg: 70,
     near: 0.1,
     far: 600,
     clearColor: 0x10141a,
-    /** M1 demo cube spin speeds (rad/s). */
-    demoCubeSpinX: 0.6,
-    demoCubeSpinY: 0.9,
+    shadowMapSize: 2048,
+    /** Half-extent of the shadow camera box around the player (u). */
+    shadowArea: 45,
   },
 } as const;

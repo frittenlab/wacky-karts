@@ -3,14 +3,14 @@ import { CONFIG } from '../config';
 /**
  * Fixed-timestep game loop (PLAN.md §3): simulation runs at a constant
  * CONFIG.tickRateHz; rendering runs on requestAnimationFrame and receives the
- * leftover accumulator as interpolation alpha [0,1).
+ * leftover accumulator as interpolation alpha [0,1) plus the real frame delta.
  */
 
 export interface LoopCallbacks {
   /** Advance the simulation by exactly fixedDt seconds. */
   update(fixedDt: number): void;
   /** Render the current frame. alpha is the interpolation factor. */
-  render(alpha: number): void;
+  render(alpha: number, frameDt: number): void;
 }
 
 export type StopLoop = () => void;
@@ -44,7 +44,7 @@ export function startLoop(callbacks: LoopCallbacks): StopLoop {
       accumulator = 0;
     }
 
-    callbacks.render(accumulator / fixedDt);
+    callbacks.render(accumulator / fixedDt, delta);
   };
 
   rafId = requestAnimationFrame(frame);
