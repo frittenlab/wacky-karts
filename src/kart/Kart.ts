@@ -61,6 +61,8 @@ export class Kart {
   steerAngle = 0;
   offRoad = false;
   airborne = false;
+  /** Remaining boost time (s); boosted karts exceed normal top speed. */
+  private boostTimer = 0;
 
   /** Hint for the nearest-point query; updated every tick. */
   private nearestIndex = 0;
@@ -75,6 +77,15 @@ export class Kart {
     this.color = options.color;
   }
 
+  /** Grant (or extend) a boost, e.g. countdown start boost or mini-turbo. */
+  boost(seconds: number): void {
+    this.boostTimer = Math.max(this.boostTimer, seconds);
+  }
+
+  get boosting(): boolean {
+    return this.boostTimer > 0;
+  }
+
   /** Place the kart (e.g. on the start grid) without interpolating. */
   resetTo(x: number, y: number, z: number, heading: number): void {
     this.x = x;
@@ -84,6 +95,7 @@ export class Kart {
     this.speed = 0;
     this.lateralVel = 0;
     this.steerAngle = 0;
+    this.boostTimer = 0;
     this.prevX = x;
     this.prevY = y;
     this.prevZ = z;
@@ -121,7 +133,8 @@ export class Kart {
     this.nearestIndex = nearest.index;
     const roadHalf = nearest.width / 2;
     this.offRoad = Math.abs(nearest.lateral) > roadHalf;
-    const effMax = CONFIG.kart.maxSpeed * (this.offRoad ? track.offroadSpeedFactor : 1);
+    const boostMul = this.boostTimer > 0 ? CONFIG.race.boostSpeedMultiplier : 1;
+    const effMax = CONFIG.kart.maxSpeed * boostMul * (this.offRoad ? track.offroadSpeedFactor : 1);
 
     // --- Longitudinal -----------------------------------------------------
     if (input.throttle > 0) {
@@ -168,6 +181,8 @@ export class Kart {
     if (Math.abs(nearest.lateral) > boundary) {
       this.resolveWallHit(nearest, boundary, fx, fz, rx, rz);
     }
+
+    this.boostTimer = Math.max(0, this.boostTimer - dt);
   }
 
   /**

@@ -2,6 +2,58 @@
 
 Format: one line of context, one line of decision.
 
+## M3 - Race logic
+
+- **Context:** User preference: Space should accelerate so the arrow keys
+  stay free for steering. PLAN.md §4.1 assigns Space to hop/drift.
+  **Decision:** Space maps to `accelerate` (ArrowUp/W unchanged); drift is
+  temporarily unmapped and gets a new key when the mechanic lands in M4.
+
+- **Context:** The minimap was invisible: `Game.ts` passed `SplineSample[]`
+  (position in `.pos`) to `Hud.setTrackPath`, which read `.x`/`.z` -> NaN.
+  It slipped through because the Makefile `check` target never ran
+  `tsc --noEmit`.
+  **Decision:** Fixed the call site, added a `typecheck` target to the
+  `check` chain, and a Playwright assertion that the minimap canvas has
+  painted pixels.
+
+- **Context:** PLAN.md §4.5 defines progress as `lap + t`, which jumps
+  forward when a kart reverses across the start line (t wraps 0 -> ~1).
+  **Decision:** `LapTracker` accumulates signed per-tick arc deltas instead;
+  identical for forward driving, strictly correct when reversing.
+
+- **Context:** "Pressing accelerate during the window between '2' and 'GO'
+  gives a 1 s boost" (§4.2) is ambiguous about holding a key across the
+  window.
+  **Decision:** Only a rising edge of throttle inside the window
+  (countdown elapsed >= 1 s) arms the boost; pressing during "3" does
+  nothing, even if the key is still held. Releasing and pressing again
+  inside the window works.
+
+- **Context:** The start-boost window and countdown display both compare
+  elapsed time against whole seconds; 60 x (1/60) accumulates to 0.999...9.
+  **Decision:** Countdown display uses `floor(elapsed + 1e-9)`; tests avoid
+  exact-boundary presses.
+
+- **Context:** Headless smoke tests need runtime access to game state, but
+  adding test hooks to production code is a smell.
+  **Decision:** `window.__game` is set only under `import.meta.env.DEV`
+  (absent in production builds); Playwright reads `phase`, `playerSpeed`,
+  `playerHeading`, `playerBoosting` through it. Playwright itself is a
+  dev-only dependency (`@playwright/test` 1.65.1), outside the §1 runtime
+  dependency rule.
+
+- **Context:** Vitest and Playwright both glob `tests/`, so spec files could
+  be picked up by the wrong runner.
+  **Decision:** Vitest includes only `tests/**/*.test.ts`; Playwright specs
+  live in `tests/e2e/*.spec.ts` with their own `playwright.config.ts` and
+  `npm run smoke`, which boots (or reuses) the Vite dev server.
+
+- **Context:** Lap 1 timing could start at GO or at the first line crossing
+  (the grid sits behind the line).
+  **Decision:** Lap 1 is timed from GO; the first crossing only flips the
+  tracker into lap 1 (`lapStarted`), subsequent crossings complete laps.
+
 ## M2 - Drivable kart
 
 - **Context:** Kart physics, race logic and AI must be testable without

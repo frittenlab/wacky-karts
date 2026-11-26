@@ -6,7 +6,7 @@ import { angleDelta, clamp } from '../src/core/math';
 import { CONFIG } from '../src/config';
 
 /** Small oval track (rx=40, rz=25, width 12, flat). */
-function makeTrack(): SplineTrackQuery & { spline: Spline } {
+function makeTrack(): TrackQuery & { spline: Spline } {
   const points: SplineControlPoint[] = [];
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;

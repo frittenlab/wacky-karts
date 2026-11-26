@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
-import type { Spline, SplineSample } from './spline';
-import type { TrackDef } from './TrackDef';
+import type { Spline, SplineSample } from '../track/spline';
+import type { TrackDef } from '../track/TrackDef';
 
 /**
  * Builds all track meshes from a TrackDef + Spline (PLAN.md §4.4): road

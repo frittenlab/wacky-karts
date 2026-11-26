@@ -72,7 +72,7 @@ export class Spline {
 
   constructor(
     points: readonly SplineControlPoint[],
-    samplesPerSegment = CONFIG.track.samplesPerSegment,
+    samplesPerSegment: number = CONFIG.track.samplesPerSegment,
   ) {
     const n = points.length;
     if (n < 3) throw new Error('Spline needs at least 3 control points');

@@ -30,3 +30,178 @@ body {
 canvas {
   display: block;
 }
+
+/* --- HUD (M3) ----------------------------------------------------------- */
+
+.hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+.hud.hidden {
+  display: none;
+}
+
+.hud-position {
+  position: absolute;
+  left: 28px;
+  bottom: 20px;
+  font-size: 56px;
+  font-weight: 800;
+  font-style: italic;
+  color: #ffd84d;
+  text-shadow:
+    0 3px 0 #7a5a00,
+    0 5px 12px rgba(0, 0, 0, 0.6);
+}
+
+.hud-lap {
+  position: absolute;
+  left: 32px;
+  top: 20px;
+  font-size: 26px;
+  font-weight: 700;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+.hud-timer {
+  position: absolute;
+  right: 32px;
+  top: 20px;
+  font-size: 26px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+.hud-minimap {
+  position: absolute;
+  right: 24px;
+  bottom: 20px;
+  width: 180px;
+  height: 180px;
+  opacity: 0.92;
+}
+
+.hud-countdown {
+  position: absolute;
+  left: 50%;
+  top: 34%;
+  transform: translate(-50%, -50%);
+  font-size: 140px;
+  font-weight: 900;
+  font-style: italic;
+  color: #ffffff;
+  text-shadow: 0 6px 24px rgba(0, 0, 0, 0.8);
+}
+
+.hud-countdown.go {
+  color: #6ee86e;
+}
+
+.hud-banner {
+  position: absolute;
+  left: 50%;
+  top: 22%;
+  transform: translate(-50%, -50%);
+  font-size: 52px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.08em;
+  color: #ffd84d;
+  text-shadow:
+    0 3px 0 #7a5a00,
+    0 6px 18px rgba(0, 0, 0, 0.7);
+}
+
+.hud-banner.wrong-way {
+  color: #ff5a4d;
+  text-shadow:
+    0 3px 0 #6e130c,
+    0 6px 18px rgba(0, 0, 0, 0.7);
+}
+
+/* --- Results overlay (M3) ------------------------------------------------ */
+
+.results {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 10, 16, 0.82);
+}
+
+.results.hidden {
+  display: none;
+}
+
+.results-panel {
+  background: #1b2230;
+  border-radius: 14px;
+  border: 2px solid #3a4660;
+  padding: 36px 56px;
+  text-align: center;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6);
+}
+
+.results-title {
+  font-size: 42px;
+  font-weight: 900;
+  font-style: italic;
+  color: #ffd84d;
+  margin-bottom: 22px;
+}
+
+.results-row {
+  font-size: 22px;
+  margin: 8px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.results-row .label {
+  color: #9fb0c8;
+  margin-right: 12px;
+}
+
+.results-hint {
+  margin-top: 26px;
+  font-size: 17px;
+  color: #9fb0c8;
+  animation: results-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes results-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* --- Pause overlay (M3) -------------------------------------------------- */
+
+.pause-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 10, 16, 0.6);
+}
+
+.pause-overlay.hidden {
+  display: none;
+}
+
+.pause-title {
+  font-size: 56px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.12em;
+  text-shadow: 0 4px 16px rgba(0, 0, 0, 0.8);
+}

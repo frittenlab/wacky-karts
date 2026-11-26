@@ -48,7 +48,7 @@ const KEY_MAP: Readonly<Record<string, readonly Action[]>> = {
   KeyA: ['steerLeft', 'menuLeft'],
   ArrowRight: ['steerRight', 'menuRight'],
   KeyD: ['steerRight', 'menuRight'],
-  Space: ['drift'],
+  Space: ['accelerate'],
   ShiftLeft: ['useItem'],
   ShiftRight: ['useItem'],
   KeyE: ['useItem'],

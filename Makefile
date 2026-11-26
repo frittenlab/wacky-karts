@@ -4,10 +4,13 @@
 NODE_BIN := $(if $(wildcard /opt/homebrew/opt/node@22/bin),/opt/homebrew/opt/node@22/bin:)
 export PATH := $(NODE_BIN)$(PATH)
 
-.PHONY: lint test build image helm-lint validate check
+.PHONY: lint typecheck test build image helm-lint validate check
 
 lint:
 	npm run lint
+
+typecheck:
+	npm run typecheck
 
 test:
 	npm test
@@ -28,4 +31,4 @@ validate:
 		helm template turbo-karts deploy/helm/turbo-karts | kubeconform -strict -summary -ignore-missing-schemas; \
 	else echo "validate: skipped (chart lands in M7)"; fi
 
-check: lint test build helm-lint validate
+check: lint typecheck test build helm-lint validate
