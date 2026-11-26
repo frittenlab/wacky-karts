@@ -70,6 +70,77 @@ export const CONFIG = {
     color: 0xe0503c,
   },
 
+  items: {
+    /** Radius (u) in which a kart picks up an item box. */
+    boxPickupRadius: 1.7,
+    /** Seconds until a taken box respawns (§4.3). */
+    boxRespawnSec: 3,
+    /** HUD roll animation length before the item is usable (§4.3). */
+    rollDurationSec: 1,
+    /** Spin-out length after a hit (§4.3). */
+    spinOutSec: 1,
+    /** Exponential speed decay per second while spinning out. */
+    spinOutDrag: 2.2,
+    /** Shield Bubble: duration (s); absorbs exactly one hit (§4.3). */
+    shieldSec: 6,
+    /** Storm Cloud: speed multiplier and duration for karts ahead (§4.3). */
+    stormSlowFactor: 0.7,
+    stormDurationSec: 3,
+    /** Nitro Can: boost duration (§4.3); Triple Nitro has 3 uses. */
+    nitroBoostSec: 1.2,
+    tripleNitroUses: 3,
+    /** Oil Slick: hit radius (u), lifetime, owner immunity window. */
+    oilRadius: 1.6,
+    oilLifetimeSec: 20,
+    oilOwnerImmunitySec: 1.5,
+    /** Bouncer Orb: speed (u/s), max wall bounces, lifetime (§4.3). */
+    bouncerSpeed: 34,
+    bouncerBounces: 3,
+    bouncerLifetimeSec: 5,
+    /** Seeker Orb: speed (u/s), spline-follow vs homing blend, lifetime. */
+    seekerSpeed: 26,
+    seekerHoming: 0.65,
+    seekerLifetimeSec: 7,
+    /** Projectile hit radius (u) and self-hit grace period after firing. */
+    projectileHitRadius: 1.4,
+    projectileSelfGraceSec: 0.4,
+    /**
+     * Position-dependent roll table (§4.3): the first band whose maxPosFrac
+     * covers (position-1)/(karts-1) is used. Leaders get defensive items,
+     * the back of the pack gets catch-up items; Storm Cloud is rare and
+     * back-only.
+     */
+    rollTable: [
+      {
+        maxPosFrac: 0.25,
+        weights: { oilSlick: 34, bouncer: 30, shield: 21, nitro: 15 },
+      },
+      {
+        maxPosFrac: 0.6,
+        weights: {
+          nitro: 22,
+          shield: 20,
+          oilSlick: 15,
+          bouncer: 15,
+          tripleNitro: 16,
+          seeker: 12,
+        },
+      },
+      {
+        maxPosFrac: 1.01,
+        weights: {
+          tripleNitro: 28,
+          seeker: 24,
+          nitro: 16,
+          shield: 12,
+          storm: 10,
+          oilSlick: 5,
+          bouncer: 5,
+        },
+      },
+    ],
+  },
+
   ai: {
     count: 7,
     /** Roster: original names and colours (§4.6). */
@@ -103,6 +174,8 @@ export const CONFIG = {
     /** Throttle start delay during the countdown (s): in [1, 3) arms the
      *  start boost, earlier presses do not (same rule as the player). */
     startDelaySec: [0.4, 2.6],
+    /** Item use: delay range after receiving an item (s). */
+    itemUseDelaySec: [0.8, 2.5],
     /** Difficulty presets (§4.6); selectable via defaultDifficulty. */
     difficulties: {
       easy: { speedMul: 0.86, steerGain: 1.3, driftCurvatureMul: 1.3 },

@@ -3,6 +3,7 @@ import { Kart } from '../kart/Kart';
 import { PlayerController } from '../kart/PlayerController';
 import { AIController } from '../kart/AIController';
 import type { KartController, KartInput } from '../kart/Kart';
+import { ItemSystem } from '../items/ItemSystem';
 import { RaceView } from '../render/raceView';
 import { Spline } from '../track/spline';
 import { SplineTrackQuery } from '../track/TrackQuery';
@@ -31,6 +32,8 @@ export type GameState = 'menu' | 'loading' | 'countdown' | 'racing' | 'paused' |
 /** Base RNG seed for AI behaviour; +1 per race keeps runs varied but
  *  still deterministic. */
 const AI_SEED_BASE = 0x5eed;
+/** Base RNG seed for item rolls; +1 per race, same idea. */
+const ITEM_SEED_BASE = 0x17e7;
 
 export class Game {
   private state: GameState = 'countdown';
@@ -48,6 +51,7 @@ export class Game {
   private readonly colors: readonly number[];
   private controllers: readonly KartController[];
   private race: Race;
+  private items: ItemSystem;
   private raceCount = 0;
 
   private readonly onBlur = (): void => {
@@ -79,6 +83,7 @@ export class Game {
     this.controllers = [];
     this.race = this.createRace();
     this.createControllers();
+    this.items = this.createItems();
 
     this.view.snapBehind(this.player.renderState(1));
 
@@ -113,6 +118,46 @@ export class Game {
     return this.player.heading;
   }
 
+  /** Held item of the player kart (smoke-test helper; §4.3). */
+  get playerItem(): string | null {
+    return this.player.item;
+  }
+
+  /**
+   * Signed lateral offset of the player from the centerline (positive =
+   * left of travel). Smoke-test helper for steering towards the line.
+   */
+  get playerLateral(): number {
+    return this.trackQuery.nearest(this.player.x, this.player.z).lateral;
+  }
+
+  /**
+   * Positions of all item boxes and whether they are currently active
+   * (smoke-test helper; the pickup test steers towards an active box).
+   */
+  get itemBoxes(): { x: number; z: number; active: boolean }[] {
+    return this.items.renderState.boxes.map((b) => ({ x: b.x, z: b.z, active: b.active }));
+  }
+
+  /** Player position (smoke-test helper). */
+  get playerPosition(): { x: number; z: number } {
+    return { x: this.player.x, z: this.player.z };
+  }
+
+  /**
+   * Heading of the track tangent at the player's position (smoke-test
+   * helper for the steering controller).
+   */
+  get playerTrackTangentHeading(): number {
+    const n = this.trackQuery.nearest(this.player.x, this.player.z);
+    return Math.atan2(n.tangent.x, n.tangent.z);
+  }
+
+  /** Uses left on the held item (smoke-test helper; §4.3). */
+  get playerItemUses(): number {
+    return this.player.itemUses;
+  }
+
   get kartCount(): number {
     return this.karts.length;
   }
@@ -143,6 +188,12 @@ export class Game {
     const inputs: KartInput[] = this.controllers.map((controller) => controller.update(dt));
     this.race.update(dt, this.karts, inputs, this.trackQuery);
 
+    // Items run after the karts move, using this tick's standings.
+    const positions = new Map(
+      this.race.standings(this.karts).map((row) => [row.kart.id, row.position]),
+    );
+    this.items.update(dt, this.karts, inputs, this.trackQuery, positions);
+
     if (this.race.phase === 'finished') {
       this.showResults();
     }
@@ -152,6 +203,7 @@ export class Game {
 
   /** Render one frame. */
   render(alpha: number, frameDt: number): void {
+    this.view.syncItems(this.items.renderState, frameDt);
     this.view.render(this.karts, this.player, alpha, frameDt, this.input.isDown('lookBack'));
     if (this.state !== 'results') this.updateHud();
   }
@@ -212,11 +264,20 @@ export class Game {
     ];
   }
 
+  private createItems(): ItemSystem {
+    return new ItemSystem(
+      testOval.itemBoxRows,
+      this.spline,
+      new Rng(ITEM_SEED_BASE + this.raceCount),
+    );
+  }
+
   private restartRace(): void {
     this.raceCount++;
     this.placeKartsOnGrid(CONFIG.ai.playerGridSlot, 1 + CONFIG.ai.count);
     this.race = this.createRace();
     this.createControllers();
+    this.items = this.createItems();
     this.results.hide();
     this.state = 'countdown';
     this.view.snapBehind(this.player.renderState(1));
@@ -259,6 +320,9 @@ export class Game {
       drifting: this.player.drifting,
       driftLevel: this.player.driftLevel,
       driftCharge: this.player.driftCharge,
+      item: this.player.item,
+      itemUses: this.player.itemUses,
+      itemRolling: this.player.itemRollTimer > 0,
     });
   }
 

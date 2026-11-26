@@ -44,6 +44,9 @@ export class AIController implements KartController {
   private hint = 0;
   private prevTangentAngle: number;
   private elapsed = 0;
+  /** Tick when the current item may be used (per-item delay, §4.3). */
+  private itemUseAt = 0;
+  private prevHadItem = false;
 
   constructor(private readonly options: AiOptions) {
     this.preset = CONFIG.ai.difficulties[options.difficulty ?? CONFIG.ai.defaultDifficulty];
@@ -109,6 +112,21 @@ export class AIController implements KartController {
     // Ease off when the line is far off the current heading at speed.
     const throttle = Math.abs(headingErr) > 1.0 && speedRatio > 0.7 ? 0.4 : 1;
 
-    return { throttle, steer, drift, useItem: false, speedScale };
+    // Item use (§4.3): schedule a delay when an item arrives, then fire.
+    // Nitro needs a straight; everything else goes off whenever.
+    const hasItem = kart.item !== null && kart.itemRollTimer === 0;
+    if (hasItem && !this.prevHadItem) {
+      this.itemUseAt =
+        this.elapsed +
+        this.options.rng.range(CONFIG.ai.itemUseDelaySec[0], CONFIG.ai.itemUseDelaySec[1]);
+    }
+    this.prevHadItem = hasItem;
+    const onStraight = curvature < CONFIG.ai.driftCurvature * this.preset.driftCurvatureMul;
+    const useItem =
+      hasItem &&
+      this.elapsed >= this.itemUseAt &&
+      (kart.item === 'nitro' || kart.item === 'tripleNitro' ? onStraight : true);
+
+    return { throttle, steer, drift, useItem, speedScale };
   }
 }

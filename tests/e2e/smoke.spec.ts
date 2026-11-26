@@ -62,11 +62,89 @@ test('race starts with countdown and the kart drives after GO', async ({ page })
   const headingAfter = await page.evaluate(() => window.__game?.playerHeading ?? 0);
   expect(headingAfter).toBeLessThan(headingBefore);
 
-  // Pause and resume via Escape.
+  // Pause and resume via Escape; the overlay shows the controls reference.
   await page.keyboard.press('Escape');
   await expect(page.locator('.pause-overlay')).toBeVisible();
+  await expect(page.locator('.pause-help')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('.pause-overlay')).toBeHidden();
+});
+
+test('player picks up an item box and uses it with E (§4.3)', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.hud-countdown')).toBeVisible();
+  await expect(page.locator('.hud-countdown')).toBeHidden({ timeout: 8_000 });
+
+  // Drive into an item box. A straight-driving kart misses the rows (the
+  // oval turns right and the rows span only the middle 70% of the road),
+  // and the AI convoy ahead eats the center boxes, so a simple centerline
+  // controller is not enough: chase the nearest active box directly, and
+  // fall back to following the track tangent biased towards the center.
+  const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+  await page.keyboard.down('Space');
+  let steerKey: 'ArrowLeft' | 'ArrowRight' | null = null;
+  let slotVisible = false;
+  for (let i = 0; i < 150 && !slotVisible; i++) {
+    const s = await page.evaluate(() => {
+      const g = window.__game;
+      const boxes = g?.itemBoxes ?? [];
+      const p = g?.playerPosition ?? { x: 0, z: 0 };
+      let nearest = Infinity;
+      let nearestBox = null as { x: number; z: number } | null;
+      for (const b of boxes) {
+        if (!b.active) continue;
+        const d = Math.hypot(b.x - p.x, b.z - p.z);
+        if (d < nearest) {
+          nearest = d;
+          nearestBox = { x: b.x, z: b.z };
+        }
+      }
+      return {
+        lateral: g?.playerLateral ?? 0,
+        heading: g?.playerHeading ?? 0,
+        tangent: g?.playerTrackTangentHeading ?? 0,
+        pos: { x: p.x, z: p.z },
+        nearest,
+        nearestBox,
+      };
+    });
+    const target =
+      s.nearest < 40 && s.nearestBox
+        ? Math.atan2(s.nearestBox.x - s.pos.x, s.nearestBox.z - s.pos.z)
+        : s.tangent - Math.max(-0.35, Math.min(0.35, s.lateral * 0.06));
+    const err = wrap(target - s.heading);
+    const want = err > 0.08 ? 'ArrowLeft' : err < -0.08 ? 'ArrowRight' : null;
+    if (want !== steerKey) {
+      if (steerKey) await page.keyboard.up(steerKey);
+      if (want) await page.keyboard.down(want);
+      steerKey = want;
+    }
+    await page.waitForTimeout(80);
+    slotVisible = await page.locator('.hud-item').isVisible();
+  }
+  if (steerKey) await page.keyboard.up(steerKey);
+  expect(slotVisible).toBe(true);
+
+  // The 1 s roll completes into a concrete item.
+  await expect
+    .poll(async () => page.evaluate(() => window.__game?.playerItem ?? null), {
+      timeout: 5_000,
+    })
+    .not.toBe(null);
+
+  // E uses it: the slot empties, except Triple Nitro which keeps uses.
+  await page.keyboard.press('KeyE');
+  await expect
+    .poll(
+      async () => {
+        const item = await page.evaluate(() => window.__game?.playerItem ?? null);
+        const uses = await page.evaluate(() => window.__game?.playerItemUses ?? 0);
+        return item === null ? 'spent' : `uses:${uses}`;
+      },
+      { timeout: 5_000 },
+    )
+    .toMatch(/spent|uses:[12]/);
+  await page.keyboard.up('Space');
 });
 
 test('no console errors during startup', async ({ page }) => {

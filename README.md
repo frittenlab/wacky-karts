@@ -40,11 +40,11 @@ make build         # vite build
 
 | Action          | Primary key | Alt key   |
 | --------------- | ----------- | --------- |
-| Accelerate      | `↑`         | `W`       |
+| Accelerate      | `Space`     | `↑` / `W` |
 | Brake / reverse | `↓`         | `S`       |
 | Steer           | `←` / `→`   | `A` / `D` |
-| Hop / drift     | `Space`     | —         |
-| Use item        | `Shift`     | `E`       |
+| Hop / drift     | `Shift`     | —         |
+| Use item        | `E`         | `X`       |
 | Look back       | `Q`         | —         |
 | Pause / back    | `Esc`       | `P`       |
 

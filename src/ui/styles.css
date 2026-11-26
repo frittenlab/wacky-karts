@@ -7,6 +7,13 @@
   box-sizing: border-box;
 }
 
+/* The hidden attribute must always win over display rules below (e.g. the
+   drift pips and item slot set display:flex; without this they stayed
+   rendered while hidden). */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   height: 100%;
@@ -78,6 +85,48 @@ canvas {
   box-shadow:
     0 0 10px currentColor,
     0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+.hud-item {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 86px;
+  height: 64px;
+  padding: 0 14px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 3px solid rgba(255, 255, 255, 0.75);
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.4);
+  font-size: 17px;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 1px;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+.hud-item.rolling {
+  animation: hud-item-roll 0.18s infinite alternate;
+}
+
+.hud-item-uses {
+  font-size: 14px;
+  opacity: 0.9;
+}
+
+@keyframes hud-item-roll {
+  from {
+    transform: translateX(-50%) scale(1);
+  }
+  to {
+    transform: translateX(-50%) scale(1.07);
+  }
 }
 
 .hud-lap {
@@ -227,4 +276,26 @@ canvas {
   font-style: italic;
   letter-spacing: 0.12em;
   text-shadow: 0 4px 16px rgba(0, 0, 0, 0.8);
+}
+
+/* Controls help, shown on the pause overlay (key map: PLAN.md §4.1). */
+.pause-help {
+  position: absolute;
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 6px 18px;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(0, 0, 0, 0.45);
+  padding: 12px 18px;
+  border-radius: 10px;
+}
+
+.pause-help .key {
+  font-weight: 800;
+  text-align: right;
+  color: #ffd24a;
 }

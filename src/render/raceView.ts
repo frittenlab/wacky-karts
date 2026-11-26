@@ -1,5 +1,7 @@
+import * as THREE from 'three';
 import { CONFIG } from '../config';
 import type { Kart, KartRenderState } from '../kart/Kart';
+import type { ItemRenderState } from '../items/ItemSystem';
 import type { Spline } from '../track/spline';
 import type { TrackDef } from '../track/TrackDef';
 import { ChaseCamera } from './ChaseCamera';
@@ -10,21 +12,57 @@ import { buildTrack } from './TrackBuilder';
 
 /**
  * Rendering side of a race (PLAN.md §4.9 layering rule): owns the Renderer,
- * the chase camera and one visual (model + drift sparks) per kart, and syncs
- * them from simulation state every frame. All rendering code lives here in
- * render/ - the game-logic modules stay free of any notion of looks, so the
- * graphics can be swapped without touching race/, kart/ or items/.
+ * the chase camera and one visual (model + drift sparks + shield bubble) per
+ * kart, and syncs them from simulation state every frame. All rendering code
+ * lives here in render/ - the game-logic modules stay free of any notion of
+ * looks, so the graphics can be swapped without touching race/, kart/ or
+ * items/.
  */
 
 interface KartVisual {
   model: KartModel;
   sparks: DriftSparks;
+  shield: THREE.Mesh;
 }
 
 export class RaceView {
   private readonly renderer: Renderer;
   private readonly chaseCamera: ChaseCamera;
   private readonly visuals: KartVisual[] = [];
+
+  // Item visuals (§4.3), pooled to the counts the ItemSystem reports.
+  private readonly boxMeshes: THREE.Mesh[] = [];
+  private readonly slickMeshes: THREE.Mesh[] = [];
+  private readonly projectileMeshes: THREE.Mesh[] = [];
+  private boxSpin = 0;
+  private readonly boxGeometry = new THREE.BoxGeometry(1.1, 1.1, 1.1);
+  private readonly slickGeometry = new THREE.CircleGeometry(CONFIG.items.oilRadius, 16);
+  private readonly orbGeometry = new THREE.SphereGeometry(0.42, 10, 8);
+  private readonly shieldGeometry = new THREE.SphereGeometry(1.7, 12, 10);
+  private readonly boxMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffc93e,
+    emissive: 0x7a5a00,
+    transparent: true,
+    opacity: 0.85,
+  });
+  private readonly slickMaterial = new THREE.MeshStandardMaterial({
+    color: 0x1c1f24,
+    roughness: 0.25,
+  });
+  private readonly bouncerMaterial = new THREE.MeshStandardMaterial({
+    color: 0xff8c42,
+    emissive: 0x662200,
+  });
+  private readonly seekerMaterial = new THREE.MeshStandardMaterial({
+    color: 0xff4de0,
+    emissive: 0x661144,
+  });
+  private readonly shieldMaterial = new THREE.MeshStandardMaterial({
+    color: 0x4dd8ff,
+    transparent: true,
+    opacity: 0.28,
+    depthWrite: false,
+  });
 
   constructor(container: HTMLElement) {
     this.renderer = new Renderer(container);
@@ -41,14 +79,53 @@ export class RaceView {
   addKart(color: number): void {
     const model = createKartModel(color);
     const sparks = new DriftSparks();
+    const shield = new THREE.Mesh(this.shieldGeometry, this.shieldMaterial);
+    shield.visible = false;
+    model.group.add(shield);
     this.renderer.add(model.group);
     this.renderer.add(sparks.object);
-    this.visuals.push({ model, sparks });
+    this.visuals.push({ model, sparks, shield });
   }
 
   /** Snap the camera behind a kart (race start / restart). */
   snapBehind(state: KartRenderState): void {
     this.chaseCamera.snapBehind(state);
+  }
+
+  /** Sync item-entity meshes (boxes, oil slicks, orbs) for one frame. */
+  syncItems(state: ItemRenderState, frameDt: number): void {
+    this.boxSpin += frameDt * 2.2;
+
+    this.pool(this.boxMeshes, state.boxes.length, () =>
+      this.makeMesh(this.boxGeometry, this.boxMaterial),
+    );
+    state.boxes.forEach((box, i) => {
+      const mesh = this.boxMeshes[i]!;
+      mesh.visible = box.active;
+      mesh.position.set(box.x, box.y + 0.9 + Math.sin(this.boxSpin * 2 + i) * 0.12, box.z);
+      mesh.rotation.y = this.boxSpin + i;
+    });
+
+    this.pool(this.slickMeshes, state.slicks.length, () => {
+      const mesh = this.makeMesh(this.slickGeometry, this.slickMaterial);
+      mesh.rotation.x = -Math.PI / 2;
+      return mesh;
+    });
+    state.slicks.forEach((slick, i) => {
+      const mesh = this.slickMeshes[i]!;
+      mesh.visible = true;
+      mesh.position.set(slick.x, slick.y + 0.04, slick.z);
+    });
+
+    this.pool(this.projectileMeshes, state.projectiles.length, () =>
+      this.makeMesh(this.orbGeometry, this.bouncerMaterial),
+    );
+    state.projectiles.forEach((p, i) => {
+      const mesh = this.projectileMeshes[i]!;
+      mesh.visible = true;
+      mesh.material = p.kind === 'bouncer' ? this.bouncerMaterial : this.seekerMaterial;
+      mesh.position.set(p.x, p.y, p.z);
+    });
   }
 
   /**
@@ -67,10 +144,14 @@ export class RaceView {
       const visual = this.visuals[i]!;
       const s = kart.renderState(alpha);
       visual.model.group.position.set(s.x, s.y, s.z);
-      visual.model.group.rotation.y = s.heading;
+      // Spin-out visual: two full turns across the spin, ending back on the
+      // heading (4*pi wraps to 0), so it blends in and out seamlessly.
+      visual.model.group.rotation.y =
+        s.heading + (kart.spinning ? kart.spinPhase * Math.PI * 4 : 0);
       visual.model.setSteer(s.steerAngle);
       visual.model.spinWheels(kart.speed * frameDt);
       visual.sparks.update(frameDt, s, kart.drifting, kart.driftLevel);
+      visual.shield.visible = kart.shielded;
     }
 
     const s = player.renderState(alpha);
@@ -90,6 +171,35 @@ export class RaceView {
 
   dispose(): void {
     for (const visual of this.visuals) visual.sparks.dispose();
+    for (const mesh of [...this.boxMeshes, ...this.slickMeshes, ...this.projectileMeshes]) {
+      this.renderer.scene.remove(mesh);
+    }
+    this.boxGeometry.dispose();
+    this.slickGeometry.dispose();
+    this.orbGeometry.dispose();
+    this.shieldGeometry.dispose();
+    this.boxMaterial.dispose();
+    this.slickMaterial.dispose();
+    this.bouncerMaterial.dispose();
+    this.seekerMaterial.dispose();
+    this.shieldMaterial.dispose();
     this.renderer.dispose();
+  }
+
+  /** Grow a mesh pool to `count` meshes, hiding any surplus. */
+  private pool(meshes: THREE.Mesh[], count: number, create: () => THREE.Mesh): void {
+    while (meshes.length < count) {
+      const mesh = create();
+      meshes.push(mesh);
+      this.renderer.add(mesh);
+    }
+    for (let i = count; i < meshes.length; i++) meshes[i]!.visible = false;
+  }
+
+  private makeMesh(geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.visible = false;
+    mesh.castShadow = false;
+    return mesh;
   }
 }

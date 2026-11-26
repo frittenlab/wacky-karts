@@ -4,6 +4,18 @@
  * canvas, no framework. All values are pushed in via update().
  */
 import { CONFIG } from '../config';
+import { ITEM_TYPES, type ItemType } from '../items/rollTable';
+
+/** Item slot labels and colours (look data; ui layer only, §4.9). */
+const ITEM_LABELS: Record<ItemType, { label: string; color: string }> = {
+  nitro: { label: 'NITRO', color: '#4dd8ff' },
+  tripleNitro: { label: 'NITRO', color: '#4dd8ff' },
+  oilSlick: { label: 'OIL', color: '#c8cdd6' },
+  bouncer: { label: 'BOUNCE', color: '#ff8c42' },
+  seeker: { label: 'SEEKER', color: '#ff4de0' },
+  shield: { label: 'SHIELD', color: '#7dffb0' },
+  storm: { label: 'STORM', color: '#b08cff' },
+};
 
 export interface HudKartDot {
   x: number;
@@ -29,6 +41,11 @@ export interface HudState {
   driftLevel: number;
   /** Charge progress towards level 3, in [0, 1]. */
   driftCharge: number;
+  /** Held item of the player kart, and uses left (§4.3). */
+  item: ItemType | null;
+  itemUses: number;
+  /** True during the 1 s roll animation after a box pickup. */
+  itemRolling: boolean;
 }
 
 function ordinal(n: number): string {
@@ -70,6 +87,9 @@ export class Hud {
   private readonly bannerEl: HTMLElement;
   private readonly driftEl: HTMLElement;
   private readonly driftPips: readonly HTMLElement[];
+  private readonly itemEl: HTMLElement;
+  private readonly itemLabelEl: HTMLElement;
+  private readonly itemUsesEl: HTMLElement;
   private readonly minimap: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
 
@@ -88,6 +108,7 @@ export class Hud {
       <div class="hud-countdown" hidden></div>
       <div class="hud-banner" hidden></div>
       <div class="hud-drift" hidden><span class="pip"></span><span class="pip"></span><span class="pip"></span></div>
+      <div class="hud-item" hidden><span class="hud-item-label"></span><span class="hud-item-uses" hidden></span></div>
       <canvas class="hud-minimap" width="200" height="200"></canvas>
     `;
     container.appendChild(this.root);
@@ -99,6 +120,9 @@ export class Hud {
     this.bannerEl = this.require('.hud-banner');
     this.driftEl = this.require('.hud-drift');
     this.driftPips = Array.from(this.driftEl.querySelectorAll<HTMLElement>('.pip'));
+    this.itemEl = this.require('.hud-item');
+    this.itemLabelEl = this.require('.hud-item-label');
+    this.itemUsesEl = this.require('.hud-item-uses');
     const minimap = this.root.querySelector<HTMLCanvasElement>('.hud-minimap');
     if (!minimap) throw new Error('Hud: minimap canvas missing');
     this.minimap = minimap;
@@ -169,6 +193,28 @@ export class Hud {
         pip.style.backgroundColor = lit ? color : '';
         pip.style.color = lit ? color : '';
       });
+    }
+
+    // Item slot (§4.3): rolling cycles through labels for 1 s, then shows
+    // the rolled item; Triple Nitro shows a uses badge.
+    const rolling = state.itemRolling;
+    const showItem = rolling || state.item !== null;
+    this.itemEl.hidden = !showItem;
+    this.itemEl.classList.toggle('rolling', rolling);
+    if (showItem) {
+      const info = rolling
+        ? ITEM_LABELS[ITEM_TYPES[Math.floor(performance.now() / 90) % ITEM_TYPES.length]!]
+        : state.item !== null
+          ? ITEM_LABELS[state.item]
+          : null;
+      if (info) {
+        this.itemLabelEl.textContent = info.label;
+        this.itemEl.style.color = info.color;
+        this.itemEl.style.borderColor = info.color;
+      }
+      const uses = rolling ? 0 : state.itemUses;
+      this.itemUsesEl.hidden = uses <= 1;
+      this.itemUsesEl.textContent = `x${uses}`;
     }
 
     this.drawMinimap(state.karts);

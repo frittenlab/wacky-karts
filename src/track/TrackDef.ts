@@ -28,6 +28,7 @@ export interface TrackDef {
   laps: number;
   /** Top-speed multiplier on off-road surface (0.5 grass, 0.4 sand, ...). */
   offroadSpeedFactor: number;
+  /** Item box rows (§4.3): arc position t and boxes spread across the road. */
+  itemBoxRows: readonly { t: number; count: number }[];
   theme: TrackTheme;
-  // M5/M6 add: item box rows, boost pads, jump ramps, no-wall sections.
 }

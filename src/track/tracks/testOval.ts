@@ -11,6 +11,11 @@ export const testOval: TrackDef = {
   difficulty: 'easy',
   laps: 3,
   offroadSpeedFactor: 0.5,
+  itemBoxRows: [
+    { t: 0.04, count: 6 },
+    { t: 0.4, count: 4 },
+    { t: 0.72, count: 5 },
+  ],
   points: [
     { x: 100, y: 0, z: 0, width: 15 },
     { x: 92, y: 0, z: 46, width: 15 },

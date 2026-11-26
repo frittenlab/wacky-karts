@@ -52,6 +52,7 @@ const KEY_MAP: Readonly<Record<string, readonly Action[]>> = {
   ShiftLeft: ['drift'],
   ShiftRight: ['drift'],
   KeyE: ['useItem'],
+  KeyX: ['useItem'],
   KeyQ: ['lookBack'],
   Escape: ['pause', 'back'],
   KeyP: ['pause', 'back'],

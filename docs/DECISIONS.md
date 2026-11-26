@@ -2,6 +2,58 @@
 
 Format: one line of context, one line of decision.
 
+## M5 - Items
+
+- **Context:** PLAN.md §4.3 lists the item roster but not who gets what;
+  a flat roll table would hand leaders Triple Nitro and pack the back of
+  the field with shields.
+  **Decision:** Position-banded roll table in CONFIG: `rollItem(rng,
+position, totalKarts)` computes `frac = (pos-1)/(karts-1)` and draws
+  from bands capped at `maxPosFrac` 0.25 / 0.6 / 1.01 - leaders get
+  defensive items (oil slick, shield, bouncer), mid-field gets nitro and
+  bouncers, the back gets Triple Nitro, seeker orbs and Storm (catch-up).
+  `rollTableWeights` is exported so the distribution itself is unit-tested.
+
+- **Context:** Item state could live in the item system (needs kart
+  lookups every tick) or on the kart (logic module grows).
+  **Decision:** Held item and effect state live on `Kart` (`item`,
+  `itemUses`, `itemRollTimer`, private spin/storm/shield timers); the
+  `ItemSystem` owns only world entities (boxes, slicks, projectiles) and
+  is stateless across karts. Hits funnel through `Kart.tryHit()`, which
+  consumes an active shield - the shield therefore absorbs slicks and
+  projectiles alike.
+
+- **Context:** AI firing items instantly on pickup looks robotic and
+  front-loads chaos at the box rows.
+  **Decision:** `AIController` schedules item use after a seeded delay in
+  [0.8, 2.5) s (`ai.itemUseDelaySec`); nitro is only spent when the local
+  track curvature is low (straights). Item RNG is seeded
+  `Rng(ITEM_SEED_BASE + raceCount)` like the AI seed.
+
+- **Context:** Spin-out must hurt but not strip control unfairly long,
+  and re-hits while already spinning must not stack.
+  **Decision:** `spinOut()` zeroes throttle/steer/drift intent, applies
+  exponential drag for the spin duration (CONFIG `items.spinOutSec`),
+  cancels drift without paying out the charged mini-turbo, and rotates the
+  model 4*pi via `spinPhase` for the render layer. A second hit on an
+  already-spinning kart is ignored.
+
+- **Context:** The item HUD slot and drift pips set `display: flex`,
+  which overrides the `hidden` attribute - both stayed rendered
+  (grey/empty) while "hidden", caught by the Playwright item test.
+  **Decision:** Global `[hidden] { display: none !important; }` rule in
+  styles.css; the `hidden` attribute always wins.
+
+- **Context:** The Playwright pickup test needs the kart to actually
+  reach a box, but the AI convoy eats the center boxes and the rows span
+  only the middle 70% of the road - centerline-following finds them
+  depleted.
+  **Decision:** The smoke test steers with a cascade controller (track
+  tangent + lateral bias) and switches to direct pursuit of the nearest
+  active box within 40 u, reading box/player positions through new
+  dev-only `Game` getters (`itemBoxes`, `playerPosition`,
+  `playerTrackTangentHeading`, `playerLateral`).
+
 ## M4 (post-commit) - Rendering layering rule (PLAN.md §4.9)
 
 - **Context:** New rule in §4.9: rendering code lives in `render/` and
@@ -33,6 +85,10 @@ Format: one line of context, one line of decision.
   Ctrl was rejected because Ctrl+W closes the tab.
   **Decision:** Shift (both `ShiftLeft`/`ShiftRight`) maps to `drift`;
   use-item is `E` only (overrides PLAN.md §4.1, user preference).
+  M5: PLAN.md §4.1 was updated to match the shipped map - Space was moved to
+  accelerate at the user's request (`↑`/`W` still work), Shift is drift,
+  use-item is `E` with `X` added as an alt; brake/reverse stays `↓`/`S`.
+  All item interactions in M5 and every help text use these keys.
 
 - **Context:** Mini-turbo charge thresholds compared with `>=` let
   60 ticks of 1/60 s fall a fraction below the whole-second threshold

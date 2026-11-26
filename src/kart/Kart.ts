@@ -2,6 +2,7 @@ import { CONFIG } from '../config';
 import { clamp, damp, lerp, lerpAngle } from '../core/math';
 import type { NearestPoint } from '../track/spline';
 import { DriftCharge } from './drift';
+import type { ItemType } from '../items/rollTable';
 
 /** Per-tick control input for one kart, produced by a controller. */
 export interface KartInput {
@@ -62,6 +63,20 @@ export class Kart {
   steerAngle = 0;
   offRoad = false;
   airborne = false;
+
+  /** Held item; mutated by items/ItemSystem, read by HUD and AI (§4.3). */
+  item: ItemType | null = null;
+  /** Uses left (Triple Nitro has 3). */
+  itemUses = 0;
+  /** Remaining item-roll animation time; the item is usable at 0. */
+  itemRollTimer = 0;
+  /** Remaining spin-out time (hit by Oil Slick / orb). */
+  private spinTimer = 0;
+  /** Remaining Storm Cloud slow time. */
+  private stormTimer = 0;
+  /** Remaining Shield Bubble time; absorbs exactly one hit. */
+  private shieldTimer = 0;
+
   /** Remaining boost time (s); boosted karts exceed normal top speed. */
   private boostTimer = 0;
   /** Drift + mini-turbo charge state (PLAN.md §4.2). */
@@ -113,6 +128,60 @@ export class Kart {
     return this.drift.chargeFraction;
   }
 
+  /** True while spun out: no control, strong drag, visual spin (§4.3). */
+  get spinning(): boolean {
+    return this.spinTimer > 0;
+  }
+
+  /** Spin-out progress in [0, 1]; the render layer spins the model. */
+  get spinPhase(): number {
+    if (this.spinTimer <= 0) return 0;
+    return 1 - this.spinTimer / CONFIG.items.spinOutSec;
+  }
+
+  /** True while a Shield Bubble is up; it absorbs exactly one hit. */
+  get shielded(): boolean {
+    return this.shieldTimer > 0;
+  }
+
+  /** True while slowed by a Storm Cloud. */
+  get stormSlowed(): boolean {
+    return this.stormTimer > 0;
+  }
+
+  /** Spin the kart out (Oil Slick / orb hit). Re-hits extend nothing. */
+  spinOut(): void {
+    if (this.spinTimer <= 0) this.spinTimer = CONFIG.items.spinOutSec;
+  }
+
+  /** Raise a Shield Bubble for CONFIG.items.shieldSec. */
+  activateShield(): void {
+    this.shieldTimer = CONFIG.items.shieldSec;
+  }
+
+  /** Apply the Storm Cloud slow. */
+  stormSlow(): void {
+    this.stormTimer = CONFIG.items.stormDurationSec;
+  }
+
+  /**
+   * Register an incoming hit. Returns true when it lands; a standing Shield
+   * Bubble absorbs the hit instead (and is consumed).
+   */
+  tryHit(): boolean {
+    if (this.shieldTimer > 0) {
+      this.shieldTimer = 0;
+      return false;
+    }
+    return true;
+  }
+
+  /** Drop the held item (called by items/ItemSystem after use). */
+  consumeItem(): void {
+    this.item = null;
+    this.itemUses = 0;
+  }
+
   /** Place the kart (e.g. on the start grid) without interpolating. */
   resetTo(x: number, y: number, z: number, heading: number): void {
     this.x = x;
@@ -124,6 +193,12 @@ export class Kart {
     this.steerAngle = 0;
     this.boostTimer = 0;
     this.drift.reset();
+    this.item = null;
+    this.itemUses = 0;
+    this.itemRollTimer = 0;
+    this.spinTimer = 0;
+    this.stormTimer = 0;
+    this.shieldTimer = 0;
     this.prevX = x;
     this.prevY = y;
     this.prevZ = z;
@@ -139,23 +214,28 @@ export class Kart {
     this.prevZ = this.z;
     this.prevHeading = this.heading;
 
+    // --- Item effects (§4.3; state mutated by items/ItemSystem) ------------
+    if (this.spinTimer > 0) this.spinTimer = Math.max(0, this.spinTimer - dt);
+    if (this.stormTimer > 0) this.stormTimer = Math.max(0, this.stormTimer - dt);
+    if (this.shieldTimer > 0) this.shieldTimer = Math.max(0, this.shieldTimer - dt);
+    // While spun out the kart has no control and bleeds speed hard.
+    const spinning = this.spinTimer > 0;
+    const throttle = spinning ? 0 : input.throttle;
+    const steer = spinning ? 0 : clamp(input.steer, -1, 1);
+
     // --- Drift (PLAN.md §4.2) ------------------------------------------------
     // A release this tick fires the mini-turbo boost for the level reached.
     const speedRatio = Math.abs(this.speed) / CONFIG.kart.maxSpeed;
-    const release = this.drift.update(dt, input.drift, input.steer, speedRatio);
-    if (release && release.boostSec > 0) this.boost(release.boostSec);
+    const release = this.drift.update(dt, spinning ? false : input.drift, steer, speedRatio);
+    // A spin-out cancels the drift without paying out its mini-turbo.
+    if (release && release.boostSec > 0 && !spinning) this.boost(release.boostSec);
     const drifting = this.drifting;
 
     // --- Steering ---------------------------------------------------------
     // Convention: steer +1 = right, -1 = left. Positive yaw (heading increase)
     // rotates the forward vector to the LEFT in this coordinate frame, so the
     // yaw rate is negated.
-    this.steerAngle = damp(
-      this.steerAngle,
-      clamp(input.steer, -1, 1),
-      CONFIG.kart.steerResponse,
-      dt,
-    );
+    this.steerAngle = damp(this.steerAngle, steer, CONFIG.kart.steerResponse, dt);
     const speedAbs = Math.abs(this.speed);
     const authority =
       clamp(speedAbs / CONFIG.kart.steerSpeedRampup, 0, 1) /
@@ -171,14 +251,19 @@ export class Kart {
     this.offRoad = Math.abs(nearest.lateral) > roadHalf;
     const boostMul = this.boostTimer > 0 ? CONFIG.race.boostSpeedMultiplier : 1;
     const speedScale = clamp(input.speedScale ?? 1, 0, 2);
+    const stormMul = this.stormTimer > 0 ? CONFIG.items.stormSlowFactor : 1;
     const effMax =
-      CONFIG.kart.maxSpeed * boostMul * speedScale * (this.offRoad ? track.offroadSpeedFactor : 1);
+      CONFIG.kart.maxSpeed *
+      boostMul *
+      speedScale *
+      stormMul *
+      (this.offRoad ? track.offroadSpeedFactor : 1);
 
     // --- Longitudinal -----------------------------------------------------
-    if (input.throttle > 0) {
+    if (throttle > 0) {
       const ease = 1 - clamp(this.speed / Math.max(effMax, 0.01), 0, 1);
       this.speed += CONFIG.kart.engineAccel * ease * dt;
-    } else if (input.throttle < 0) {
+    } else if (throttle < 0) {
       if (this.speed > 0.1) {
         this.speed = Math.max(0, this.speed - CONFIG.kart.brakeDecel * dt);
       } else {
@@ -190,6 +275,9 @@ export class Kart {
     } else {
       const drag = CONFIG.kart.coastDrag * dt;
       this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), drag);
+    }
+    if (spinning) {
+      this.speed *= Math.exp(-CONFIG.items.spinOutDrag * dt);
     }
     // Off-road overspeed bleeds off quickly instead of clamping instantly.
     if (this.speed > effMax) {

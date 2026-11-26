@@ -140,11 +140,11 @@ turbo-karts/
 
 | Action                            | Primary key      | Alt key   |
 | --------------------------------- | ---------------- | --------- |
-| Accelerate                        | `↑`              | `W`       |
+| Accelerate                        | `Space`          | `↑` / `W` |
 | Brake / reverse                   | `↓`              | `S`       |
 | Steer left / right                | `←` / `→`        | `A` / `D` |
-| Hop / drift (hold while steering) | `Space`          | —         |
-| Use item                          | `Shift`          | `E`       |
+| Hop / drift (hold while steering) | `Shift`          | —         |
+| Use item                          | `E`              | `X`       |
 | Look back                         | `Q`              | —         |
 | Pause / back                      | `Esc`            | `P`       |
 | Menu navigate / confirm           | Arrows / `Enter` | —         |
@@ -160,11 +160,11 @@ turbo-karts/
 - Off-road (outside the track width but inside the walls): max speed × 0.5
 - Walls: track boundary = spline distance > `width/2 + margin`. Push the kart back inside, reflect its lateral velocity and cut speed by 40%.
 - Kart vs kart: circle collision (radius 1.2), push both karts apart, small speed loss
-- **Drift:** hold Space while steering at speed > 40% of max. While drifting the turn radius gets tighter and mini-turbo charge builds over time:
+- **Drift:** hold Shift while steering at speed > 40% of max. While drifting the turn radius gets tighter and mini-turbo charge builds over time:
   - level 1 (blue sparks) after 0.8 s → 0.6 s boost
   - level 2 (orange) after 1.6 s → 1.0 s boost
   - level 3 (purple) after 2.6 s → 1.5 s boost
-  - The boost fires when Space is released. Boost = +35% max speed.
+  - The boost fires when Shift is released. Boost = +35% max speed.
 - Countdown start boost: pressing accelerate during the window between "2" and "GO" gives a 1 s boost. Pressing too early does nothing.
 
 ### 4.3 Items (original names)
@@ -367,7 +367,7 @@ Performance pass (60 fps target, instancing), tuning (AI difficulty, item balanc
 - [x] M2 Drivable kart
 - [x] M3 Race logic
 - [x] M4 Drift and AI
-- [ ] M5 Items
+- [x] M5 Items
 - [ ] M6 Tracks, menus, Grand Prix
 - [ ] M7 Container and Helm
 - [ ] M8 Polish
