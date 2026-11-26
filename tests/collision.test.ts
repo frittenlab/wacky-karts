@@ -67,4 +67,37 @@ describe('kart-vs-kart collision (PLAN.md §4.2)', () => {
     // Only coast drag applied, no collision loss.
     expect(a.speed).toBeGreaterThan(20 - CONFIG.kart.coastDrag * DT * 2);
   });
+
+  it('lets the leader accelerate while a trailing kart presses on its bumper', () => {
+    // Regression: applying the flat speed loss every tick while two karts
+    // stay overlapped pinned both at crawl speed forever (the trailing
+    // kart cancelled the leader's throttle gain each tick). The loss must
+    // apply only when the bump begins.
+    const track = makeTrack();
+    const p = track.spline.getPointAt(0.25);
+    const t = track.nearest(p.pos.x, p.pos.z).tangent;
+    const heading = Math.atan2(t.x, t.z);
+    const fx = Math.sin(heading);
+    const fz = Math.cos(heading);
+    const leader = new Kart({ id: 0, name: 'L' });
+    const follower = new Kart({ id: 1, name: 'F' });
+    // Follower half a unit behind the leader: well inside the collision
+    // diameter, so contact persists across many ticks.
+    leader.resetTo(p.pos.x, p.pos.y, p.pos.z, heading);
+    follower.resetTo(p.pos.x - fx * 0.5, p.pos.y, p.pos.z - fz * 0.5, heading);
+    leader.speed = 2;
+    follower.speed = 2;
+
+    const race = new Race([leader, follower], 3, [0.25, 0.25]);
+    race.phase = 'racing';
+    const gas = { throttle: 1, steer: 0, drift: false, useItem: false };
+    const ticks = Math.round(2 / DT);
+    for (let i = 0; i < ticks; i++) {
+      race.update(DT, [leader, follower], [gas, gas], track);
+    }
+
+    // With the per-tick loss bug this equilibrium sat at ~2.7 u/s.
+    expect(leader.speed).toBeGreaterThan(10);
+    expect(follower.speed).toBeGreaterThan(10);
+  });
 });

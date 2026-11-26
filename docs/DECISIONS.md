@@ -2,6 +2,76 @@
 
 Format: one line of context, one line of decision.
 
+## M7 - Container and Helm
+
+- **Context:** PLAN.md §2 names `node:22-alpine` and
+  `nginxinc/nginx-unprivileged:alpine`, but floating tags are not
+  reproducible.
+  **Decision:** Pin both stages to versions verified on Docker Hub at build
+  time: `node:22.23.5-alpine3.24` (matches the local Node the bundle was
+  developed against) and `nginxinc/nginx-unprivileged:1.31.7-alpine3.24`
+  (current stable, same Alpine minor). Bumping is a one-line change per
+  stage.
+
+- **Context:** The container must run read-only with an arbitrary UID
+  (OpenShift restricted-v2), but stock nginx writes a pid file and temp
+  files under `/var/*`.
+  **Decision:** `deploy/nginx.conf` replaces the image config entirely: pid
+  and all five temp paths under `/tmp` (emptyDir in the chart), logs to
+  `/dev/stdout|stderr`, port 8080, and no `user` directive. The stock
+  `conf.d/default.conf` is never included, so it stays inert. `/healthz`
+  returns 200 with `no-store`; `/assets/` is served immutable (Vite
+  content-hashed filenames); everything else falls back to `index.html`.
+
+- **Context:** kubeconform's default catalog (and datreeio/CRDs-catalog,
+  checked 404) has no schema for `route.openshift.io/v1`, and PLAN.md hard
+  rule 4 forbids cluster access.
+  **Decision:** A minimal local schema covering exactly the fields the
+  chart emits lives at `deploy/schemas/route.openshift.io/Route_v1.json`;
+  `make validate` passes it as the first `-schema-location`, falling back
+  to `default` for core types.
+
+- **Context:** `make validate` with default values never renders the
+  Ingress, Route or HPA, so their schemas would go unchecked.
+  **Decision:** `helm-lint` and `validate` each run three variants:
+  defaults, `ingress.enabled=true,autoscaling.enabled=true`, and
+  `route.enabled=true`.
+
+- **Context:** On macOS, nerdctl publishes container ports inside its Lima
+  VM, not on the host, so `curl localhost:8080` after `nerdctl run -p`
+  fails even though the container is healthy.
+  **Decision:** `make image-test` tries host `curl` first (correct on
+  Linux/podman) and falls back to `nerdctl exec <container> wget` against
+  the container's own network namespace (the runtime image is alpine-based,
+  so busybox wget is available). Both the plain run and the OpenShift
+  simulation (`--user 1000680000:0 --read-only --tmpfs /tmp`) are checked
+  for `/healthz` = 200 and the index page.
+
+- **Context:** The M7 smoke gate surfaced a flaky test that turned out to
+  be a real physics bug: `resolveCollisions` applied the flat
+  `collision.speedLoss` fraction to both karts on *every tick* they stayed
+  overlapped, so an AI kart pressing the player's rear bumper cancelled
+  the player's throttle gain each tick and pinned both at ~2.7 u/s
+  indefinitely (an accelerating kart could never break out of a rear-end
+  lock).
+  **Decision:** Apply the speed loss only when a bump *begins* (the pair
+  was not touching after the previous tick), tracked via a
+  `touchingPairs` id-pair set in `Race`. Sustained contact now behaves
+  like bump-drafting: the push-apart still transfers position each tick,
+  but both karts keep accelerating. Regression test in
+  `tests/collision.test.ts` (leader + pressing follower must both exceed
+  10 u/s after 2 s; the bug equilibrium was ~2.7). Also added a dev-only
+  `window.__game.kartStates` diagnostic getter (same pattern as the other
+  smoke helpers) used to isolate this.
+
+- **Context:** The chart needs no Kubernetes API access (static site), and
+  a ServiceAccount would only add surface.
+  **Decision:** No ServiceAccount objects; the pod security context pins
+  `runAsNonRoot`, `RuntimeDefault` seccomp, no privilege escalation, all
+  capabilities dropped, read-only rootfs - and deliberately does not set
+  `runAsUser`, because restricted-v2 assigns a random UID that the image
+  supports.
+
 ## M6 - Tracks, menus, Grand Prix
 
 - **Context:** §4.7 asks for GP tie-breaks but only names points; equal

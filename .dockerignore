@@ -1,0 +1,11 @@
+# Build context for the container image (context root = repo root).
+.git
+node_modules
+dist
+test-results
+playwright-report
+Makefile
+README.md
+PLAN.md
+docs
+tests

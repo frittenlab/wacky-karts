@@ -230,6 +230,25 @@ export class Game {
     return this.karts.slice(1).some((kart) => Math.abs(kart.speed) > 5);
   }
 
+  /** All karts' sim state (smoke-test helper; diagnostics). */
+  get kartStates(): {
+    id: number;
+    x: number;
+    z: number;
+    speed: number;
+    spinning: boolean;
+    respawning: boolean;
+  }[] {
+    return this.karts.map((k) => ({
+      id: k.id,
+      x: k.x,
+      z: k.z,
+      speed: k.speed,
+      spinning: k.spinning,
+      respawning: k.respawning,
+    }));
+  }
+
   /**
    * Dev-only smoke-test hook: force the running race into its finished
    * phase so the results / GP flow (standings -> next race -> podium) can

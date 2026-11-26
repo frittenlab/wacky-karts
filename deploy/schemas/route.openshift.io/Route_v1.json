@@ -1,0 +1,71 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "route.openshift.io/Route_v1.json",
+  "title": "OpenShift Route (minimal local schema)",
+  "description": "Covers exactly the fields the turbo-karts chart emits, so `kubeconform -strict` can validate Route manifests offline. The upstream OpenShift Route CRD is not published in any public kubeconform schema catalog.",
+  "type": "object",
+  "properties": {
+    "apiVersion": {
+      "const": "route.openshift.io/v1"
+    },
+    "kind": {
+      "const": "Route"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "spec": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "to": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "weight": {
+              "type": "integer"
+            }
+          }
+        },
+        "port": {
+          "type": "object",
+          "properties": {
+            "targetPort": {
+              "type": ["string", "integer"]
+            }
+          }
+        },
+        "tls": {
+          "type": "object",
+          "properties": {
+            "termination": {
+              "type": "string",
+              "enum": ["edge", "passthrough", "reencrypt"]
+            },
+            "insecureEdgeTerminationPolicy": {
+              "type": "string",
+              "enum": ["Allow", "Redirect", "None"]
+            },
+            "destinationCACertificate": {
+              "type": "string"
+            }
+          }
+        },
+        "wildcardPolicy": {
+          "type": "string",
+          "enum": ["None", "Subdomain"]
+        }
+      }
+    }
+  }
+}

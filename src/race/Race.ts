@@ -69,6 +69,9 @@ export class Race {
 
   private readonly states = new Map<number, KartRaceState>();
 
+  /** Kart-id pairs overlapping after the last collision pass ("a:b", a < b). */
+  private touchingPairs = new Set<string>();
+
   constructor(
     karts: readonly Kart[],
     totalLaps: number,
@@ -162,9 +165,18 @@ export class Race {
    * Kart-vs-kart collision (PLAN.md §4.2): circles of CONFIG.collision.radius,
    * both karts pushed apart by half the overlap, both lose a fraction of
    * speed. O(n^2) is fine for 8 karts.
+   *
+   * The speed loss applies only when a bump *begins* (the pair was not
+   * touching after the previous tick). Sapping a flat fraction every tick
+   * while overlapped creates a lock: a trailing kart pressing the leader
+   * cancels the leader's throttle gain each tick, pinning both at crawl
+   * speed indefinitely. With entry-only loss, sustained contact instead
+   * behaves like bump-drafting: the push-apart transfers position, and
+   * both karts keep accelerating.
    */
   private resolveCollisions(karts: readonly Kart[]): void {
     const diameter = CONFIG.collision.radius * 2;
+    const touchingNow = new Set<string>();
     for (let i = 0; i < karts.length; i++) {
       for (let j = i + 1; j < karts.length; j++) {
         const a = karts[i]!;
@@ -173,6 +185,8 @@ export class Race {
         const dz = b.z - a.z;
         const distSq = dx * dx + dz * dz;
         if (distSq >= diameter * diameter || distSq === 0) continue;
+        const key = `${a.id}:${b.id}`;
+        touchingNow.add(key);
         const dist = Math.sqrt(distSq);
         const push = (diameter - dist) / 2;
         const nx = dx / dist;
@@ -181,11 +195,14 @@ export class Race {
         a.z -= nz * push;
         b.x += nx * push;
         b.z += nz * push;
-        const loss = 1 - CONFIG.collision.speedLoss;
-        a.speed *= loss;
-        b.speed *= loss;
+        if (!this.touchingPairs.has(key)) {
+          const loss = 1 - CONFIG.collision.speedLoss;
+          a.speed *= loss;
+          b.speed *= loss;
+        }
       }
     }
+    this.touchingPairs = touchingNow;
   }
 
   /** Standings, best first (position 1 = leader). */

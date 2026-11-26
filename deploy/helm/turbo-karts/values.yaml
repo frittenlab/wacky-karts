@@ -1,0 +1,66 @@
+# Default values for the turbo-karts chart (PLAN.md §4 deployment, §7 M7).
+
+replicaCount: 2
+
+image:
+  # Override with your registry; the tag defaults to the chart appVersion.
+  repository: turbo-karts
+  tag: '1.0.0'
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ''
+fullnameOverride: ''
+
+service:
+  type: ClusterIP
+  port: 8080
+
+ingress:
+  enabled: false
+  className: nginx
+  host: turbo-karts.example.com
+
+# OpenShift Route; mutually independent from ingress (use one or both).
+route:
+  enabled: false
+  # Empty host lets OpenShift assign one (<name>-<namespace>.<domain>).
+  host: ''
+  tls:
+    enabled: true
+    insecureEdgeTerminationPolicy: Redirect
+
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 4
+  targetCPUUtilizationPercentage: 80
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 250m
+    memory: 128Mi
+
+# Compliant with the Kubernetes `restricted` Pod Security Standard and
+# OpenShift `restricted-v2`. runAsUser is intentionally unset in the
+# container securityContext: OpenShift assigns a random UID, and the image
+# supports arbitrary UIDs (nginx writes only to /tmp).
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ['ALL']
+  readOnlyRootFilesystem: true
+
+nodeSelector: {}
+
+tolerations: []
+
+affinity: {}

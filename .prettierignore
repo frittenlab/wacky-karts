@@ -1,0 +1,14 @@
+# Build output
+dist/
+coverage/
+node_modules/
+
+# Helm charts: Go templates are not valid YAML before rendering.
+deploy/helm/
+
+# Local kubeconform schemas are generated-style JSON, keep verbatim.
+deploy/schemas/
+
+# Playwright artifacts
+test-results/
+playwright-report/
