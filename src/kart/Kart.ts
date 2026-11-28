@@ -135,6 +135,11 @@ export class Kart {
   private fallRoadY = 0;
   /** Ramp-zone latch: launch only when entering the zone, not every tick. */
   private wasInRampZone = false;
+  /**
+   * Cooldown between wall-hit speed cuts (M11 play-test fix): a kart
+   * leaning on the wall must not re-cut every tick and grind to a halt.
+   */
+  private wallHitCooldown = 0;
 
   // --- Per-tick event flags (read by audio / Race; cleared each update) ---
   /** Launched off a jump ramp this tick (§4.4). */
@@ -349,6 +354,7 @@ export class Kart {
     this.respawnTimer = 0;
     this.invulnTimer = 0;
     this.wasInRampZone = false;
+    this.wallHitCooldown = 0;
     this.justLaunched = false;
     this.justLanded = false;
     this.justFell = false;
@@ -626,9 +632,12 @@ export class Kart {
       if (this.airborne) {
         // Position clamp plus outward-velocity reflection (no speed cut:
         // grinding along the top of a wall should not brake a jump).
+        // Like resolveWallHit, pull back along the normal so along-wall
+        // progress survives the clamp.
         const sign = Math.sign(nearest.lateral);
-        this.x = nearest.pos.x + nearest.normal.x * sign * boundary;
-        this.z = nearest.pos.z + nearest.normal.z * sign * boundary;
+        const over = Math.abs(nearest.lateral) - boundary;
+        this.x -= nearest.normal.x * sign * over;
+        this.z -= nearest.normal.z * sign * over;
         let vx = fx * this.speed + rx * this.lateralVel;
         let vz = fz * this.speed + rz * this.lateralVel;
         const vn = vx * nearest.normal.x + vz * nearest.normal.z;
@@ -645,6 +654,7 @@ export class Kart {
     }
 
     this.boostTimer = Math.max(0, this.boostTimer - dt);
+    this.wallHitCooldown = Math.max(0, this.wallHitCooldown - dt);
   }
 
   /** Freeze the kart and start the fade/beam beat before reappearing (M9). */
@@ -683,8 +693,13 @@ export class Kart {
   }
 
   /**
-   * Push the kart back inside the wall line, reflect the velocity component
-   * that points into the wall and cut speed by CONFIG.kart.wallSpeedCut.
+   * Push the kart back inside the wall line and deflect its velocity
+   * (§4.2): the outward component is reflected, so an angled hit slides
+   * along the wall, and the kart's nose is realigned with the slide so
+   * it keeps racing instead of grinding nose-first into the barrier.
+   * Speed loss is a one-time cut scaled by the impact angle - grazing
+   * contact costs (almost) nothing, and only a near head-on hit (impact
+   * angle above CONFIG.kart.wallHeadOnAngle) nearly stops the kart.
    */
   private resolveWallHit(
     nearest: NearestPoint,
@@ -696,25 +711,118 @@ export class Kart {
     rz: number,
   ): void {
     const sign = Math.sign(nearest.lateral);
-    // Push back onto the wall line.
-    this.x = nearest.pos.x + nearest.normal.x * sign * boundary;
-    this.z = nearest.pos.z + nearest.normal.z * sign * boundary;
+    // Pull back onto the wall line along the outward normal, keeping the
+    // kart's own along-wall position. Teleporting to the sample's wall
+    // point instead would erase forward progress every tick and pin any
+    // kart that leans on the barrier (M11 play-test fix).
+    const over = Math.abs(nearest.lateral) - boundary;
+    this.x -= nearest.normal.x * sign * over;
+    this.z -= nearest.normal.z * sign * over;
     this.y = groundY;
 
     // World velocity.
     let vx = fx * this.speed + rx * this.lateralVel;
     let vz = fz * this.speed + rz * this.lateralVel;
 
-    // Reflect the component pointing out of the track.
-    const vn = vx * nearest.normal.x + vz * nearest.normal.z;
-    if (vn * sign > 0) {
+    // Outward wall normal and the velocity component driving into it: ~0
+    // while sliding along the wall, large on a real hit.
+    const nx = nearest.normal.x * sign;
+    const nz = nearest.normal.z * sign;
+    const vn = vx * nx + vz * nz;
+    if (vn > 0) {
+      const speed = Math.hypot(vx, vz);
+      // Impact angle off the wall plane: 0 = grazing, ~pi/2 = head-on.
+      const impact = Math.asin(Math.min(vn / Math.max(speed, 1e-6), 1));
+      let loss = 0;
+      if (impact >= CONFIG.kart.wallHeadOnAngle) {
+        // Near head-on: nearly stop. No cooldown needed - only the tiny
+        // tangential component survives the deflection below.
+        loss = CONFIG.kart.wallSpeedCut;
+      } else if (this.wallHitCooldown <= 0) {
+        // Angled hit: a one-time scrape cut scaled by the impact angle;
+        // repeated grinding contact waits out the cooldown.
+        loss = CONFIG.kart.wallSlideSpeedLoss * (impact / CONFIG.kart.wallHeadOnAngle);
+        this.wallHitCooldown = CONFIG.kart.wallHitCooldownSec;
+      }
+
+      // Deflect: reflect the outward component back into the track.
       const k = 1 + CONFIG.kart.wallRestitution;
-      vx -= k * vn * nearest.normal.x;
-      vz -= k * vn * nearest.normal.z;
+      vx -= k * vn * nx;
+      vz -= k * vn * nz;
+      vx *= 1 - loss;
+      vz *= 1 - loss;
+
+      if (speed > 1) {
+        // Slide (§4.2): realign the nose along the wall tangent, in the
+        // direction the kart was travelling, so it keeps racing along the
+        // barrier instead of grinding nose-first into it. On a head-on
+        // hit the surviving tangential speed is near zero - the "nearly
+        // stops" case - but the kart keeps full steering authority to
+        // pull away, and a player leaning on the barrier still slides
+        // forward (M11 play-test fix).
+        const tl = Math.hypot(nearest.tangent.x, nearest.tangent.z) || 1;
+        let tx = nearest.tangent.x / tl;
+        let tz = nearest.tangent.z / tl;
+        if (tx * fx + tz * fz < 0) {
+          tx = -tx;
+          tz = -tz;
+        }
+        this.heading = Math.atan2(tx, tz);
+        const nfx = Math.sin(this.heading);
+        const nfz = Math.cos(this.heading);
+        this.speed = vx * nfx + vz * nfz;
+        this.lateralVel = vx * -nfz + vz * nfx;
+        return;
+      }
     }
 
-    // Back to kart-local axes, with the speed cut applied to forward speed.
-    this.speed = (vx * fx + vz * fz) * (1 - CONFIG.kart.wallSpeedCut);
+    this.speed = vx * fx + vz * fz;
+    this.lateralVel = vx * rx + vz * rz;
+  }
+
+  /**
+   * Deflect the kart's velocity off a solid structure (§4.2, M11
+   * play-test fix): HazardSystem pushes the kart out of the shape and
+   * calls this with the contact normal (pointing from the solid toward
+   * the kart). The into-solid velocity component is reflected, so an
+   * angled hit slides along the face - without this a full-throttle
+   * kart kept re-entering the shape every tick and could thread
+   * through the joints between neighbouring wall segments. Grounded
+   * karts above crawling speed get their nose realigned along the face
+   * tangent so they keep racing along the structure. Speed loss stays
+   * the caller's business (cooldown-gated one-time cut).
+   */
+  deflectFromSolid(nx: number, nz: number, tangentX: number, tangentZ: number): void {
+    const fx = Math.sin(this.heading);
+    const fz = Math.cos(this.heading);
+    const rx = -fz;
+    const rz = fx;
+    let vx = fx * this.speed + rx * this.lateralVel;
+    let vz = fz * this.speed + rz * this.lateralVel;
+    const vn = vx * nx + vz * nz;
+    if (vn < 0) {
+      const k = 1 + CONFIG.kart.wallRestitution;
+      vx -= k * vn * nx;
+      vz -= k * vn * nz;
+      const speed = Math.hypot(vx, vz);
+      if (!this.airborne && speed > 1) {
+        // Slide along the face, in the direction the kart was travelling.
+        const tl = Math.hypot(tangentX, tangentZ) || 1;
+        let tx = tangentX / tl;
+        let tz = tangentZ / tl;
+        if (tx * fx + tz * fz < 0) {
+          tx = -tx;
+          tz = -tz;
+        }
+        this.heading = Math.atan2(tx, tz);
+        const nfx = Math.sin(this.heading);
+        const nfz = Math.cos(this.heading);
+        this.speed = vx * nfx + vz * nfz;
+        this.lateralVel = vx * -nfz + vz * nfx;
+        return;
+      }
+    }
+    this.speed = vx * fx + vz * fz;
     this.lateralVel = vx * rx + vz * rz;
   }
 

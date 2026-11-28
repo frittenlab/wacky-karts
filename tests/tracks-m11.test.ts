@@ -8,6 +8,7 @@ import { Race } from '../src/race/Race';
 import { cornerRadiusStats, shapeSignature, signatureDistance } from '../src/track/geometry';
 import { gantryObstacles, planGantry } from '../src/track/gantry';
 import { HazardSystem } from '../src/track/hazards';
+import { planSolids } from '../src/track/solids';
 import type { TrackDef } from '../src/track/TrackDef';
 import { Spline } from '../src/track/spline';
 import { SplineTrackQuery } from '../src/track/TrackQuery';
@@ -86,7 +87,12 @@ interface SimSummary {
 function simulate(def: TrackDef, seed: number): SimSummary {
   const spline = new Spline(def.points);
   const track = new SplineTrackQuery(def, spline);
-  const hazards = new HazardSystem(def, spline, gantryObstacles(planGantry(def, spline)));
+  const hazards = new HazardSystem(
+    def,
+    spline,
+    gantryObstacles(planGantry(def, spline)),
+    planSolids(def, spline),
+  );
 
   const names = ['Sim', ...CONFIG.ai.roster.map((r) => r.name)];
   const karts = names.map((name, id) => new Kart({ id, name }));

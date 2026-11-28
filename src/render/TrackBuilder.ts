@@ -6,7 +6,9 @@ import { tInRange, trackZones, type TrackZones } from '../track/TrackQuery';
 import { DECK_SURFACE, surfaceHeightAt, type OffroadSurface } from '../track/surface';
 import { barrierKindFor, planBarriers } from '../track/barriers';
 import { planGantry } from '../track/gantry';
-import { SCENERY_GROUND_Y, buildSceneryForTrack } from './scenery';
+import { propGroundY } from '../track/scenery';
+import { planPillars } from '../track/solids';
+import { buildSceneryForTrack } from './scenery';
 
 /**
  * Builds all track meshes from a TrackDef + Spline (PLAN.md §4.4): road
@@ -594,11 +596,11 @@ function buildGantry(
 }
 
 /**
- * Bridge under-structure (M11 §4.4, render look only): where the road runs
+ * Bridge under-structure (M11 §4.4): where the road runs
  * `bridge.minClearanceU` or more above the ground plane, pillars rise to
- * the road underside and girder strips run under both road edges. Pillars
- * that would land on another route's roadway (a crossing below) are
- * skipped so bridges never visually spear the road beneath them.
+ * the road underside and girder strips run under both road edges. Pillar
+ * spots come from the physics-owned planner (track/solids.ts), so what
+ * you see is exactly what collides.
  */
 function buildBridges(
   spline: Spline,
@@ -624,26 +626,13 @@ function buildBridges(
     roughness: 0.95,
   });
 
-  const spacing = CONFIG.bridge.pillarSpacingU;
-  const spots: { x: number; z: number; topY: number }[] = [];
-  for (let d = spacing / 2; d < spline.totalLength; d += spacing) {
-    const s = spline.getPointAt(d / spline.totalLength);
-    if (!bridged(s)) continue;
-    // Skip pillars that would stand on another route's road below (M11).
-    let blocked = false;
-    for (const other of others) {
-      if (other === spline) continue;
-      const n = other.nearest(s.pos.x, s.pos.z);
-      if (
-        Math.abs(n.lateral) < n.width / 2 + CONFIG.bridge.pillarRadiusU + 0.5 &&
-        n.pos.y < s.pos.y - 1
-      ) {
-        blocked = true;
-        break;
-      }
-    }
-    if (!blocked) spots.push({ x: s.pos.x, z: s.pos.z, topY: s.pos.y - 0.05 });
-  }
+  // Pillar spots come from the shared planner (track/solids.ts): pillars
+  // never stand on any route's roadway below - including this spline's
+  // own, on self-crossing figures - so they are solid in physics without
+  // ever blocking (or visually spearing) a road.
+  const spots: { x: number; z: number; topY: number }[] = planPillars(spline, groundY, others).map(
+    (spot) => ({ x: spot.x, z: spot.z, topY: spot.topY }),
+  );
 
   if (spots.length > 0) {
     const pillars = new THREE.InstancedMesh(pillarGeo, pillarMat, spots.length);
@@ -706,8 +695,9 @@ function buildBridges(
 }
 
 /**
- * Tunnel arches (M11 §4.4, render look only): a rock arch - side walls and
- * a flat roof - extruded along the road through each tunnel range.
+ * Tunnel arches (M11 §4.4): a rock arch - side walls and a flat roof -
+ * extruded along the road through each tunnel range. The walls collide:
+ * track/solids.ts plans matching boxes from the same ranges.
  */
 function buildTunnels(
   def: Pick<TrackDef, 'tunnels'>,
@@ -788,8 +778,9 @@ export function buildTrack(def: TrackDef, spline: Spline): THREE.Group {
   const surface: OffroadSurface = def.offroadSurface ?? DECK_SURFACE;
 
   // Ground. Ground tracks sit their terrain plane at the off-road surface
-  // height (M9); deck tracks keep the plane far below the skyway.
-  const groundY = surface.kind === 'ground' ? surface.y + SCENERY_GROUND_Y : SCENERY_GROUND_Y;
+  // height (M9); deck tracks keep the plane far below the skyway. Shared
+  // with the solids planner so pillar/prop bases match (M11 fix).
+  const groundY = propGroundY(surface);
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(CONFIG.track.groundSize, CONFIG.track.groundSize),
     new THREE.MeshStandardMaterial({ color: theme.groundColor, roughness: 1 }),
@@ -895,7 +886,7 @@ export function buildTrack(def: TrackDef, spline: Spline): THREE.Group {
 
   // Roadside scenery (M8): planned off-road, instanced per prop kind. Props
   // stand on the terrain plane (ground tracks) or the world floor.
-  group.add(buildSceneryForTrack(def, spline, groundY));
+  group.add(buildSceneryForTrack(def, spline, groundY, routes.slice(1)));
 
   return group;
 }

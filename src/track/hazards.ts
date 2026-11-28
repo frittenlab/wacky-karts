@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import type { Kart, TrackQuery } from '../kart/Kart';
 import type { Spline } from './spline';
+import type { SolidShape } from './solids';
 import type { OffroadSurface, TrackDef } from './TrackDef';
 import { surfaceHeightAt } from './surface';
 import { tInRange } from './TrackQuery';
@@ -169,19 +170,28 @@ export class HazardSystem {
   private readonly plan: HazardPlan;
   /** Plan obstacles plus injected ones (gantry posts, M11). */
   private readonly obstacles: readonly StaticObstacle[];
+  /** Physics-owned solid structures (M11 play-test fix): pillars, walls... */
+  private readonly solids: readonly SolidShape[];
   private readonly surface: OffroadSurface;
   private readonly lengthU: number;
   private readonly hints = new Map<number, number>();
   private readonly obstacleCooldown = new Map<number, number>();
+  private readonly solidCooldown = new Map<number, number>();
 
   constructor(
     def: Pick<TrackDef, 'hazards' | 'offroadSurface'>,
     spline: Spline,
     /** Extra static obstacles with collision (gantry posts, M11). */
     extraObstacles: readonly StaticObstacle[] = [],
+    /**
+     * Solid structures planned by track/solids.ts (bridge pillars, tunnel
+     * walls, ramp flanks, scenery): pushed out with a one-time speed cut.
+     */
+    solids: readonly SolidShape[] = [],
   ) {
     this.plan = planHazards(def, spline);
     this.obstacles = [...this.plan.obstacles, ...extraObstacles];
+    this.solids = solids;
     this.surface = def.offroadSurface ?? { kind: 'deck' };
     this.lengthU = spline.totalLength;
   }
@@ -194,6 +204,11 @@ export class HazardSystem {
       if (left > 0) this.obstacleCooldown.set(id, left);
       else this.obstacleCooldown.delete(id);
     }
+    for (const [id, cooldown] of this.solidCooldown) {
+      const left = cooldown - dt;
+      if (left > 0) this.solidCooldown.set(id, left);
+      else this.solidCooldown.delete(id);
+    }
 
     for (const kart of karts) {
       if (kart.falling || kart.respawning || kart.invulnerable) continue;
@@ -202,6 +217,7 @@ export class HazardSystem {
       this.hints.set(kart.id, n.index);
 
       this.applyObstacles(kart);
+      this.applySolids(kart);
       this.applySand(kart, dt, n.t, Math.abs(n.lateral), n.width / 2);
       this.applyMoving(kart, n);
     }
@@ -226,6 +242,82 @@ export class HazardSystem {
         this.obstacleCooldown.set(kart.id, CONFIG.hazards.baleCooldownSec);
       }
     }
+  }
+
+  /**
+   * Solid structures (M11 §4.9 play-test fix): push the kart out of every
+   * shape whose vertical span it overlaps, deflect its velocity off the
+   * contact normal (§4.2 slide, so a full-throttle kart cannot grind
+   * through the joints between wall segments) and apply a one-time speed
+   * cut per cooldown window. Circles use the contact normal like
+   * obstacles; boxes resolve in the box's local frame (closest face, or
+   * the axis of least penetration when the centre is inside).
+   */
+  private applySolids(kart: Kart): void {
+    const kartR = CONFIG.collision.radius;
+    const tol = CONFIG.solids.verticalToleranceU;
+    for (const s of this.solids) {
+      if (kart.y < s.y - tol || kart.y > s.y + s.height + tol) continue;
+      if (s.kind === 'circle') {
+        const dx = kart.x - s.x;
+        const dz = kart.z - s.z;
+        const minDist = s.radius + kartR;
+        const distSq = dx * dx + dz * dz;
+        if (distSq >= minDist * minDist) continue;
+        const dist = Math.sqrt(distSq) || 1e-6;
+        const nx = dx / dist;
+        const nz = dz / dist;
+        kart.x = s.x + nx * minDist;
+        kart.z = s.z + nz * minDist;
+        kart.deflectFromSolid(nx, nz, -nz, nx);
+        this.solidSpeedCut(kart);
+      } else {
+        // Box-local frame: u along the heading axis, v across it.
+        const sin = Math.sin(s.heading);
+        const cos = Math.cos(s.heading);
+        const dx = kart.x - s.x;
+        const dz = kart.z - s.z;
+        const u = dx * sin + dz * cos;
+        const v = -dx * cos + dz * sin;
+        if (Math.abs(u) <= s.halfU && Math.abs(v) <= s.halfV) {
+          // Centre inside: push out along the axis of least penetration.
+          const penU = s.halfU - Math.abs(u);
+          const penV = s.halfV - Math.abs(v);
+          const du = penU <= penV ? -Math.sign(u || 1) * (penU + kartR) : 0;
+          const dv = penU <= penV ? 0 : -Math.sign(v || 1) * (penV + kartR);
+          kart.x = s.x + (u + du) * sin - (v + dv) * cos;
+          kart.z = s.z + (u + du) * cos + (v + dv) * sin;
+          // Push-out normal along that axis, in world space.
+          const su = Math.sign(u || 1);
+          const sv = Math.sign(v || 1);
+          const nx = penU <= penV ? -su * sin : sv * cos;
+          const nz = penU <= penV ? -su * cos : -sv * sin;
+          kart.deflectFromSolid(nx, nz, -nz, nx);
+          this.solidSpeedCut(kart);
+        } else {
+          const cu = Math.max(-s.halfU, Math.min(s.halfU, u));
+          const cv = Math.max(-s.halfV, Math.min(s.halfV, v));
+          const nu = u - cu;
+          const nv = v - cv;
+          const dist = Math.hypot(nu, nv);
+          if (dist >= kartR) continue;
+          const push = (kartR - dist) / (dist || 1e-6);
+          const nwx = nu * sin - nv * cos;
+          const nwz = nu * cos + nv * sin;
+          kart.x += nwx * push;
+          kart.z += nwz * push;
+          kart.deflectFromSolid(nwx, nwz, -nwz, nwx);
+          this.solidSpeedCut(kart);
+        }
+      }
+    }
+  }
+
+  /** A solid hit costs speed once per cooldown window, like a hay bale. */
+  private solidSpeedCut(kart: Kart): void {
+    if (this.solidCooldown.has(kart.id)) return;
+    kart.speed *= 1 - CONFIG.solids.speedCut;
+    this.solidCooldown.set(kart.id, CONFIG.solids.cooldownSec);
   }
 
   /** Sand pits: cap the kart at the sand speed while inside (M11 §4.4). */
@@ -340,6 +432,18 @@ export class HazardSystem {
     const out: HazardAvoidInfo[] = [];
     for (const o of this.obstacles) {
       out.push({ x: o.x, z: o.z, radius: o.radius });
+    }
+    // Reachable solid structures (pillars, scenery): discrete obstacles
+    // the AI steers around. Wall ribbons are excluded on purpose - they
+    // run along the road and their circle approximations would push the
+    // AI off its line (M11 play-test fix).
+    for (const s of this.solids) {
+      if (!s.avoid) continue;
+      out.push({
+        x: s.x,
+        z: s.z,
+        radius: s.kind === 'circle' ? s.radius : Math.max(s.halfU, s.halfV),
+      });
     }
     for (const h of this.renderState()) {
       if (h.kind === 'tumbleweed' || (h.kind === 'gate' && h.active)) {

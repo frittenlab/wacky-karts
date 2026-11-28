@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CONFIG } from '../src/config';
 import { Rng } from '../src/core/rng';
-import { planScenery, seedFromId, type SceneryKind } from '../src/render/scenery';
+import { planScenery, seedFromId, type SceneryKind } from '../src/track/scenery';
 import { Spline } from '../src/track/spline';
 import type { SceneryStyle } from '../src/track/TrackDef';
 import { TRACKS } from '../src/track/tracks/index';

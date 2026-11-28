@@ -36,8 +36,25 @@ export const CONFIG = {
     /** Sideways velocity decay (1/s). */
     lateralGrip: 6,
     wallRestitution: 0.35,
-    /** Fraction of speed lost on a wall hit. */
+    /**
+     * Fraction of speed lost on a near head-on wall hit (§4.2): impact
+     * angle above `wallHeadOnAngle` off the wall plane.
+     */
     wallSpeedCut: 0.4,
+    /**
+     * One-time speed cut on an angled (sliding) wall hit (§4.2), scaled
+     * by the impact angle: grazing contact costs (almost) nothing, only
+     * near head-on hits nearly stop the kart.
+     */
+    wallSlideSpeedLoss: 0.25,
+    /** Impact angle off the wall plane (rad) that counts as head-on. */
+    wallHeadOnAngle: (70 * Math.PI) / 180,
+    /**
+     * Cooldown between wall-hit speed cuts (s): a kart leaning on the
+     * wall re-cuts at most this often, so grinding never brakes it to a
+     * dead stop (M11 play-test fix).
+     */
+    wallHitCooldownSec: 0.45,
     /** Gravity while airborne (u/s^2; jump ramps, §4.4). */
     gravity: 22,
     /** Steering authority multiplier while airborne. */
@@ -337,8 +354,9 @@ export const CONFIG = {
 
   /**
    * Bridge under-structure (M11 §4.4): where the road runs this much above
-   * the terrain, pillars and side girders appear (render look only - the
-   * drivable surface is the spline itself).
+   * the terrain, pillars and side girders appear. Pillars are solid
+   * (collision circles via track/solids.ts, M11 play-test fix); the
+   * drivable surface is the spline itself.
    */
   bridge: {
     /** Road height above the ground that counts as a bridge (u). */
@@ -356,6 +374,23 @@ export const CONFIG = {
     wallOffsetU: 2.4,
     /** Arch height above the road (u). */
     heightU: 5.0,
+  },
+
+  /**
+   * Solid-structure collision (M11 §4.9): bridge pillars, tunnel walls,
+   * jump-ramp flanks and roadside scenery are planned as simple shapes
+   * by track/solids.ts (physics-owned; the render meshes are look-only)
+   * and applied by HazardSystem.
+   */
+  solids: {
+    /** Thickness of the wall boxes (tunnel walls, ramp flanks) (u). */
+    wallThicknessU: 0.6,
+    /** Fraction of speed lost on hitting a solid structure. */
+    speedCut: 0.45,
+    /** Cooldown between solid-hit speed cuts (s). */
+    cooldownSec: 0.8,
+    /** Kart-centre tolerance above/below a shape's span (u). */
+    verticalToleranceU: 1,
   },
 
   pads: {
@@ -499,7 +534,7 @@ export const CONFIG = {
     hudFpsIntervalSec: 0.5,
   },
 
-  /** Instanced roadside scenery (PLAN.md §7 M8; render/scenery.ts). */
+  /** Instanced roadside scenery (PLAN.md §7 M8; track/scenery.ts + render). */
   scenery: {
     /** Placement attempts per track (rejection-sampled to clear the road). */
     count: 150,

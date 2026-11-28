@@ -9,6 +9,7 @@ import { Spline } from '../track/spline';
 import { SplineTrackQuery } from '../track/TrackQuery';
 import { HazardSystem } from '../track/hazards';
 import { gantryObstacles, planGantry } from '../track/gantry';
+import { planSolids } from '../track/solids';
 import { TRACKS, trackById } from '../track/tracks/index';
 import type { TrackDef } from '../track/TrackDef';
 import { Rng } from './rng';
@@ -311,6 +312,25 @@ export class Game {
   }
 
   /**
+   * Dev-only smoke-test hook (M11): advance the simulation without
+   * rendering until the current race leaves countdown/racing (results,
+   * GP standings or podium) or `maxSimSec` of simulated time have passed,
+   * and return the game state afterwards. The GP soak test drives the
+   * long tracks through this in chunks - an all-AI neon-skyway race runs
+   * ~4.5 minutes of simulation, which no real-time wait budget covers.
+   * Same rules as debugFinishRace: never called by game code.
+   */
+  fastForward(maxSimSec: number): GameState {
+    const dt = 1 / CONFIG.tickRateHz;
+    const maxTicks = Math.max(1, Math.round(maxSimSec * CONFIG.tickRateHz));
+    for (let tick = 0; tick < maxTicks; tick++) {
+      this.update(dt);
+      if (this.state !== 'countdown' && this.state !== 'racing') break;
+    }
+    return this.state;
+  }
+
+  /**
    * Dev-only hook for the full-GP soak test (M8): hand the player kart to
    * an AI controller so a whole Grand Prix can run unattended in a
    * headless browser. Applies to the current race (if any) and to every
@@ -563,6 +583,7 @@ export class Game {
       def,
       this.spline,
       gantryObstacles(planGantry(def, this.spline)),
+      planSolids(def, this.spline),
     );
 
     this.view.loadTrack(def, this.spline);

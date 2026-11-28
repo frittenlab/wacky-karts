@@ -107,8 +107,9 @@ export interface TrackDef {
    */
   altRoutes?: readonly AltRouteDef[];
   /**
-   * Tunnel ranges [from, to) (M11 §4.4): a rock arch covers the road;
-   * render-look only. Optional.
+   * Tunnel ranges [from, to) (M11 §4.4): a rock arch covers the road.
+   * The arch walls are solid (boxes planned by track/solids.ts).
+   * Optional.
    */
   tunnels?: readonly { from: number; to: number }[];
   /**
@@ -117,7 +118,7 @@ export interface TrackDef {
    */
   offroadSurface?: OffroadSurface;
   /**
-   * Roadside scenery set (M8, render/scenery.ts): drives which instanced
+   * Roadside scenery set (M8, track/scenery.ts): drives which instanced
    * props are placed around the track. Optional so minimal test tracks
    * stay terse; defaults to 'forest'.
    */
@@ -125,5 +126,5 @@ export interface TrackDef {
   theme: TrackTheme;
 }
 
-/** Prop families for planScenery/buildScenery (render layer, §4.9). */
+/** Prop families for planScenery/buildScenery (track + render layers, §4.9). */
 export type SceneryStyle = 'forest' | 'desert' | 'neon';

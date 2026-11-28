@@ -47,10 +47,20 @@ test('a full Grand Prix completes with no console errors', async ({ page }) => {
     });
     expect(await page.evaluate(() => window.__game?.currentTrackId ?? '')).toBe(GP_TRACKS[race]);
 
-    // An all-AI race takes ~60-75 s; allow a generous margin for headless
-    // rendering. After races 1 and 2 the standings screen appears, after
-    // race 3 the podium.
-    const timeout = 240_000;
+    // An all-AI race takes ~60-75 s of simulation (up to ~4.5 min on
+    // neon-skyway), which no real-time wait budget covers headless - so
+    // the race is fast-forwarded in chunks through the dev-only Game
+    // hook (no rendering, same fixed-timestep simulation). After races
+    // 1 and 2 the standings screen appears, after race 3 the podium.
+    const ffChunkSec = 30;
+    const ffDeadline = Date.now() + 240_000;
+    for (;;) {
+      const phase = await page.evaluate((sec) => window.__game?.fastForward(sec) ?? '', ffChunkSec);
+      if (phase !== 'countdown' && phase !== 'racing') break;
+      if (Date.now() > ffDeadline) break;
+    }
+
+    const timeout = 30_000;
     if (race < GP_TRACKS.length - 1) {
       await expect(page.locator('.screen-gp'), `standings after race ${race}`).toBeVisible({
         timeout,
