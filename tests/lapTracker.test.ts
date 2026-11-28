@@ -116,6 +116,27 @@ describe('LapTracker', () => {
     expect(sim.tracker.lapsCompleted).toBe(2);
   });
 
+  it('a backward step across the half-lap point does not pass a checkpoint (M9)', () => {
+    // Kart whose next checkpoint is the start line (t=0); the point half a
+    // lap from it is t=0.5. The M9 respawn teleport lands the kart a few
+    // units behind its fall point - crossing t=0.5 backwards must not be
+    // mistaken for a forward line crossing.
+    const sim = makeSim(0.51);
+    sim.drive(-0.013, 1);
+    expect(sim.tracker.nextCheckpoint).toBe(0);
+    expect(sim.tracker.lapsCompleted).toBe(0);
+    expect(sim.tracker.currentLap).toBe(1);
+
+    // Repeated small backwards steps never advance the checkpoint either.
+    sim.drive(-0.004, 20);
+    expect(sim.tracker.nextCheckpoint).toBe(0);
+
+    // Driving forward across t=0.5 again is also not a line crossing.
+    sim.drive(0.004, 10);
+    expect(sim.tracker.nextCheckpoint).toBe(0);
+    expect(sim.tracker.lapsCompleted).toBe(0);
+  });
+
   it('progress is line-relative: it increases forward and decreases when reversing', () => {
     const sim = makeSim(0.5);
     expect(sim.tracker.progress).toBeCloseTo(0.5, 5); // halfway around

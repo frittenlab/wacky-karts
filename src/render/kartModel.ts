@@ -31,6 +31,7 @@ const GEO = {
   helmet: new THREE.SphereGeometry(0.3, 10, 8),
   strut: new THREE.BoxGeometry(0.1, 0.4, 0.1),
   wing: new THREE.BoxGeometry(1.6, 0.08, 0.5),
+  tail: new THREE.BoxGeometry(0.26, 0.12, 0.06),
   wheel: new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, 0.32, 10),
 } as const;
 
@@ -43,6 +44,13 @@ const skinMat = new THREE.MeshStandardMaterial({
   color: 0xf0c8a0,
   flatShading: true,
   roughness: 0.8,
+});
+/** Rear tail lights (M9): subtle emissive accents, glow on night tracks. */
+const tailMat = new THREE.MeshStandardMaterial({
+  color: 0x40101a,
+  emissive: 0xff2a3a,
+  emissiveIntensity: 0.9,
+  roughness: 0.6,
 });
 
 /** Body material per kart colour (the palette is small and fixed). */
@@ -59,6 +67,9 @@ function bodyMaterial(color: number): THREE.MeshStandardMaterial {
 
 export function createKartModel(color: number): KartModel {
   const group = new THREE.Group();
+  // Yaw first, then pitch/roll: rotation.set(pitch, heading, roll) below
+  // composes as a vehicle transform (M9 ground pitch / tumble).
+  group.rotation.order = 'YXZ';
   const bodyMat = bodyMaterial(color);
 
   // Chassis.
@@ -92,6 +103,14 @@ export function createKartModel(color: number): KartModel {
   const wing = new THREE.Mesh(GEO.wing, bodyMat);
   wing.position.set(0, 1.18, -1.1);
   group.add(wing);
+
+  // Tail lights (M9 emissive accents).
+  const tailL = new THREE.Mesh(GEO.tail, tailMat);
+  tailL.position.set(-0.5, 0.66, -1.34);
+  group.add(tailL);
+  const tailR = tailL.clone();
+  tailR.position.x = 0.5;
+  group.add(tailR);
 
   // Wheels. A cylinder's axis is y; it is rotated into axle orientation
   // inside a "spin" group (rolls about x). Front wheels additionally sit in

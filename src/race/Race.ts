@@ -1,8 +1,20 @@
 import { CONFIG } from '../config';
 import type { Kart, KartInput, TrackQuery } from '../kart/Kart';
+import { surfaceHeightAt } from '../track/surface';
 import { LapTracker, type LapEvents } from './lapTracker';
 
 /** One race from countdown to the last kart finishing (PLAN.md §4.5, §4.7). */
+
+/** x mod 1, always in [0,1). */
+function mod1(x: number): number {
+  return ((x % 1) + 1) % 1;
+}
+
+/** Signed shortest circular distance from a to b, in (-0.5, 0.5]. */
+function circularDelta(a: number, b: number): number {
+  const d = mod1(b - a);
+  return d > 0.5 ? d - 1 : d;
+}
 
 export type RacePhase = 'countdown' | 'racing' | 'finished';
 
@@ -71,6 +83,36 @@ export class Race {
 
   /** Kart-id pairs overlapping after the last collision pass ("a:b", a < b). */
   private touchingPairs = new Set<string>();
+
+  // --- Containment self-check (M9) ------------------------------------------
+  // Invariant violations counted every tick, read by the tests and the
+  // F4 smoke checks. Falling / respawning karts are exempt: they are
+  // outside the boundary by design while tumbling or being rescued.
+
+  private escapeTicks = 0;
+  private worstOvershootU = 0;
+  private surfaceTicks = 0;
+  private worstSurfaceGapU = 0;
+
+  /** Ticks any kart spent beyond the wall boundary on a walled section. */
+  get containmentEscapes(): number {
+    return this.escapeTicks;
+  }
+
+  /** Worst lateral overshoot beyond the boundary seen (u). */
+  get containmentWorstOvershoot(): number {
+    return this.worstOvershootU;
+  }
+
+  /** Ticks any grounded kart's wheels were > 0.5 u off the drivable surface. */
+  get containmentSurfaceErrors(): number {
+    return this.surfaceTicks;
+  }
+
+  /** Worst wheels-to-surface gap seen while grounded (u). */
+  get containmentWorstSurfaceGap(): number {
+    return this.worstSurfaceGapU;
+  }
 
   constructor(
     karts: readonly Kart[],
@@ -152,11 +194,17 @@ export class Race {
       }
 
       kart.update(dt, input, track);
-      this.updateKartState(dt, kart, state, track);
+      this.updateKartState(dt, kart, state, karts, track);
       if (!state.tracker.finished) allFinished = false;
     }
 
     this.resolveCollisions(karts);
+
+    // Kart-vs-kart pushes can shove a kart across a wall line; re-clamp
+    // after collision resolution so containment holds (M9).
+    for (const kart of karts) {
+      kart.enforceWalls(track);
+    }
 
     if (allFinished) this.phase = 'finished';
   }
@@ -181,6 +229,9 @@ export class Race {
       for (let j = i + 1; j < karts.length; j++) {
         const a = karts[i]!;
         const b = karts[j]!;
+        // Falling / frozen / blink-invulnerable karts do not collide (M9).
+        if (a.falling || a.respawning || a.invulnerable) continue;
+        if (b.falling || b.respawning || b.invulnerable) continue;
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const distSq = dx * dx + dz * dz;
@@ -266,9 +317,35 @@ export class Race {
     }
   }
 
-  private updateKartState(dt: number, kart: Kart, state: KartRaceState, track: TrackQuery): void {
+  private updateKartState(
+    dt: number,
+    kart: Kart,
+    state: KartRaceState,
+    karts: readonly Kart[],
+    track: TrackQuery,
+  ): void {
+    // A fresh fall: plan the respawn point now, from the checkpoint state
+    // only Race knows about (M9). The kart tumbles for ~1 s meanwhile.
+    if (kart.justFell) this.planRespawn(kart, state, karts, track);
+
     const nearest = track.nearest(kart.x, kart.z, state.nearestHint);
     state.nearestHint = nearest.index;
+
+    // Containment self-check (M9, see getters above).
+    if (!kart.falling && !kart.respawning) {
+      const boundary = nearest.width / 2 + CONFIG.track.wallMargin;
+      if (track.wallAt(nearest.t) && Math.abs(nearest.lateral) > boundary + 0.5) {
+        this.escapeTicks++;
+        this.worstOvershootU = Math.max(this.worstOvershootU, Math.abs(nearest.lateral) - boundary);
+      }
+      if (!kart.airborne) {
+        const gap = Math.abs(kart.y - surfaceHeightAt(track.offroadSurface, nearest));
+        if (gap > 0.5) {
+          this.surfaceTicks++;
+          this.worstSurfaceGapU = Math.max(this.worstSurfaceGapU, gap);
+        }
+      }
+    }
 
     const events: LapEvents = state.tracker.update(nearest.t);
     if (events.lapStarted) {
@@ -294,5 +371,59 @@ export class Race {
     } else {
       state.wrongWayFor = 0;
     }
+  }
+
+  /**
+   * Respawn planning (M9): the kart reappears on the centre line of the last
+   * checkpoint segment it passed, at least `respawnPullbackU` behind the fall
+   * point, nudged forward until it does not overlap another kart. Because the
+   * LapTracker only advances on signed forward movement, falling can never
+   * have advanced a checkpoint or lap.
+   */
+  private planRespawn(
+    kart: Kart,
+    state: KartRaceState,
+    karts: readonly Kart[],
+    track: TrackQuery,
+  ): void {
+    const n = state.tracker.checkpointCount;
+    const lastCp = (state.tracker.nextCheckpoint - 1 + n) % n;
+    const cpT = lastCp / n;
+    const pullbackT = mod1(kart.fallT - CONFIG.fall.respawnPullbackU / track.lengthU);
+    // Whichever candidate sits further behind the fall point wins.
+    const t =
+      circularDelta(cpT, kart.fallT) >= circularDelta(pullbackT, kart.fallT) ? cpT : pullbackT;
+
+    const step = CONFIG.fall.respawnClearRadiusU / track.lengthU;
+    let respawnT = t;
+    for (let i = 0; i < 20 && this.respawnOverlaps(respawnT, karts, kart, track); i++) {
+      respawnT = mod1(respawnT + step);
+    }
+
+    const p = track.pointAt(respawnT);
+    const heading = Math.atan2(p.tangent.x, p.tangent.z);
+    // The respawn point can sit half a lap from the kart's hint, so the
+    // hinted search would discard it as stale and go global - ask for the
+    // global nearest directly, with height so crossing sections resolve.
+    const nearest = track.nearest(p.pos.x, p.pos.z, undefined, p.pos.y);
+    kart.setRespawnPoint(p.pos.x, p.pos.y, p.pos.z, heading, nearest.index);
+  }
+
+  /** True when a kart would spawn on top of the point at arc position t. */
+  private respawnOverlaps(
+    t: number,
+    karts: readonly Kart[],
+    self: Kart,
+    track: TrackQuery,
+  ): boolean {
+    const p = track.pointAt(t);
+    const r = CONFIG.fall.respawnClearRadiusU;
+    for (const other of karts) {
+      if (other === self || other.respawning) continue;
+      const dx = other.x - p.pos.x;
+      const dz = other.z - p.pos.z;
+      if (dx * dx + dz * dz < r * r) return true;
+    }
+    return false;
   }
 }

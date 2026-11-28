@@ -40,6 +40,14 @@ export interface NearestPoint {
   distSq: number;
 }
 
+/** A point on the spline at an exact arc position (M9 respawn planning). */
+export interface TrackPoint {
+  t: number;
+  pos: Vec3;
+  tangent: Vec3;
+  width: number;
+}
+
 /** Uniform Catmull-Rom scalar evaluation for s in [0,1]. */
 function catmullRom(p0: number, p1: number, p2: number, p3: number, s: number): number {
   const s2 = s * s;
@@ -59,6 +67,17 @@ function catmullRomDeriv(p0: number, p1: number, p2: number, p3: number, s: numb
     0.5 *
     (-p0 + p2 + 2 * (2 * p0 - 5 * p1 + 4 * p2 - p3) * s + 3 * (-p0 + 3 * p1 - 3 * p2 + p3) * s2)
   );
+}
+
+/** x mod 1, always in [0,1). */
+function mod1(x: number): number {
+  return ((x % 1) + 1) % 1;
+}
+
+/** Signed shortest circular distance from a to b, in (-0.5, 0.5]. */
+function circularDelta(a: number, b: number): number {
+  const d = mod1(b - a);
+  return d > 0.5 ? d - 1 : d;
 }
 
 /**
@@ -173,39 +192,58 @@ export class Spline {
   }
 
   /**
-   * Nearest sample to an XZ query point. If `hint` is given, only a window of
-   * samples around it is searched; a stale hint (best hit on the window edge)
-   * triggers a full rescan so the result always matches a full search.
+   * Nearest sample to an XZ query point (plus an optional query height,
+   * making the search 3D - M9). With a hint, the search is
+   * _continuity-weighted_: a candidate's cost is its 3D distance plus
+   * `nearestContinuityWeight` per arc-unit back to the hint, so a kart
+   * running in the runoff of a hairpin can never be re-associated with the
+   * opposite leg of the same hairpin - not even when that leg is nearer
+   * (M9 root cause #1). A hint whose window contains nothing within
+   * `nearestStaleRadiusU` of the query is treated as garbage (the kart was
+   * teleported) and a plain global scan runs instead.
    */
-  nearest(x: number, z: number, hint?: number): NearestPoint {
+  nearest(x: number, z: number, hint?: number, y?: number): NearestPoint {
     const n = this.samples.length;
     const window = CONFIG.track.nearestWindow;
     let bestIndex = -1;
     let bestDistSq = Infinity;
 
-    const scanRange = (from: number, to: number, wrap: boolean): boolean => {
+    const distSqTo = (s: (typeof this.samples)[number]): number => {
+      const dx = x - s.pos.x;
+      const dy = (y ?? s.pos.y) - s.pos.y;
+      const dz = z - s.pos.z;
+      return dx * dx + dy * dy + dz * dz;
+    };
+
+    const scanRange = (from: number, to: number, wrap: boolean): void => {
       // Scans k in [from, to]; if wrap, indices are taken modulo n.
-      // Returns true when the best hit was strictly inside the range.
-      let interior = false;
       for (let k = from; k <= to; k++) {
         const s = this.samples[wrap ? ((k % n) + n) % n : k]!;
-        const dx = x - s.pos.x;
-        const dz = z - s.pos.z;
-        const d = dx * dx + dz * dz;
+        const d = distSqTo(s);
         if (d < bestDistSq) {
           bestDistSq = d;
           bestIndex = wrap ? ((k % n) + n) % n : k;
-          interior = k !== from && k !== to;
         }
       }
-      return interior;
     };
 
     if (hint !== undefined && hint >= 0 && hint < n && 2 * window + 1 < n) {
-      const interior = scanRange(hint - window, hint + window, true);
-      if (!interior) {
-        bestDistSq = Infinity;
+      // Plausibility gate (M9): a kart is never farther than runoff width
+      // plus fall depth from its nearest sample, so a best window hit beyond
+      // that radius means the hint itself is garbage.
+      scanRange(hint - window, hint + window, true);
+      const plausible = Math.sqrt(bestDistSq) <= CONFIG.track.nearestStaleRadiusU;
+      if (plausible) {
+        // Continuity-weighted search anchored at the hint: cost is the 3D
+        // distance plus `nearestContinuityWeight` per arc-unit back to the
+        // hint's position on the loop. Jumping to a slightly closer section
+        // half-way around the track is thereby impossible.
+        const rescan = this.continuityRescan(x, z, y, hint);
+        bestIndex = rescan.index;
+        bestDistSq = rescan.distSq;
+      } else {
         bestIndex = -1;
+        bestDistSq = Infinity;
         scanRange(0, n - 1, false);
       }
     } else {
@@ -223,6 +261,36 @@ export class Spline {
       lateral: (x - s.pos.x) * s.normal.x + (z - s.pos.z) * s.normal.z,
       distSq: bestDistSq,
     };
+  }
+
+  /** Weighted global search used when the hint window is stale. */
+  private continuityRescan(
+    x: number,
+    z: number,
+    y: number | undefined,
+    hint: number,
+  ): { index: number; distSq: number } {
+    const n = this.samples.length;
+    const weight = CONFIG.track.nearestContinuityWeight;
+    const hintT = this.samples[hint]!.t;
+    let bestIndex = -1;
+    let bestCost = Infinity;
+    let bestDistSq = Infinity;
+    for (let k = 0; k < n; k++) {
+      const s = this.samples[k]!;
+      const dx = x - s.pos.x;
+      const dy = (y ?? s.pos.y) - s.pos.y;
+      const dz = z - s.pos.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      const arcDelta = Math.abs(circularDelta(hintT, s.t)) * this.totalLength;
+      const cost = Math.sqrt(distSq) + weight * arcDelta;
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestIndex = k;
+        bestDistSq = distSq;
+      }
+    }
+    return { index: bestIndex, distSq: bestDistSq };
   }
 
   /**

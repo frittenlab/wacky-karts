@@ -2,6 +2,76 @@
 
 Format: one line of context, one line of decision.
 
+## M9 - Track containment fixes and debug view
+
+- **Context:** M9 requires the root cause of "karts leave the track /
+  hover over it" to be found before any fix. The F4 overlay
+  (`render/debugOverlay.ts`, M9 spec) was built first, plus a throwaway
+  instrumented harness (`tests/m9-diagnostic.test.ts`, since deleted) that
+  ran full AI races and adversarial probes against the _unfixed_ physics.
+  Measured findings:
+  1. **Cross-section nearest jumps (the big one):** `Spline.nearest()` is
+     XZ-only; when the hint-window search hits its edge it falls back to a
+     global XZ rescan that happily latches onto the opposite leg of a
+     hairpin. The wall clamp then _teleports_ the kart to the wrong
+     section's boundary - measured on Neon Skyway at 43/264 runoff
+     positions (16%), with t-jumps of up to 50% of the track. This is the
+     "kart suddenly far away from the road" screenshot. `resetTo`/`placeAt`
+     reset `nearestIndex = 0`, so the first tick after grid placement or
+     respawn always triggered the global rescan too.
+  2. **Wall check skipped while airborne:** `Kart.update` only clamps
+     `!airborne` karts. A dune ramp launch with outward steering flew up to
+     **8.4u past the boundary** (61 airborne ticks) before landing and
+     snapping back - the visible "kart flies over the wall" effect.
+  3. **Hover over the void (Neon):** the fall check in no-wall zones only
+     arms at `roadHalf + wallMargin` (7u), and while inside that strip the
+     kart's `y` is glued to the road spline - a 7u-wide strip of hover over
+     empty sky past the road edge (400 ticks measured in one AI race).
+  4. **Hover over grass (Meadow/Dune):** off-road, `y = nearest.pos.y`
+     still follows the road elevation - measured kart up to 3.2u above the
+     grass on Meadow, 9.1u on Dune. This is the "detached shadow"
+     screenshot; no terrain fallback existed.
+  5. **Not reproduced:** ground-level wall escapes (0 in 250 max-boost
+     sweep probes per track and 0 in two-kart push tests) - the lateral
+     half-space clamp cannot tunnel because it is position-based, not a
+     thin-collision test. Kart-vs-kart pushes also produced 0 escapes
+     (next tick's clamp recovers), kept as a hardening item only.
+     **Decision:** fixes as follows: continuity-weighted nearest rescan +
+     respawn/grid hint seeding (1); airborne containment clamp on walled
+     sections (2); a per-track `offroadSurface` on TrackDef and a shared pure
+     `track/surface.ts` height function used by physics _and_ the road mesh
+     builder - one source of truth for road, skirt and deck heights (3, 4 and
+     M9 cause #6); wall re-check after kart-vs-kart resolution in Race (5);
+     `wallMargin` 7 -> 6 (M9: off-road strip <= ~6u) with a separate small
+     `fall.edgeMargin` for the no-wall fall trigger.
+
+- **Context:** The fall/respawn system respawned at the fall point (not
+  the last checkpoint segment), had no invulnerability, no tumble and no
+  not-inside-another-kart check.
+  **Decision:** Race plans the respawn point (it owns checkpoint state):
+  last passed checkpoint segment, centre line, facing along the track,
+  pulled back so it is >= 10u behind the fall point, nudged forward until
+  not inside another kart. Kart keeps `fallT`/nearest hint so the respawn
+  lands on the correct section. Timeline: fall (tumble, camera looks down,
+  steering dead) -> rescue at ~1.0s or 15u drop (fade + light-beam effect)
+  -> placed at standstill at ~1.5s total -> 1.5s blink invulnerability
+  (blocks item hits and collision pushes). Lap/checkpoint/item state is
+  untouched; progress loss is inherent (signed-delta tracker), so falling
+  can never advance a lap or checkpoint.
+
+- **Context:** The final M9 test suite caught a hole in that last claim:
+  `LapTracker.update` detected a checkpoint pass purely from the wrap of
+  `u = mod1(t - nextCheckpoint/n)` (`prevU > 0.5 && u <= 0.5`), which also
+  fires for a _backward_ move across the point half a lap from the next
+  checkpoint. The respawn teleport (fall point -> 10u behind) crosses
+  exactly that point when the fall happens just past it, falsely advancing
+  the checkpoint; wrong-way driving backward across the half-lap point
+  could do the same.
+  **Decision:** the wrap only counts when the per-tick signed arc movement
+  `du = circularDelta(lastT, t)` is forward (`du >= 0`). Backward steps and
+  backward teleports can now never pass a checkpoint; forward teleports
+  (cutting) still advance at most one, unchanged.
+
 ## M8 - Polish
 
 - **Context:** A full 8-kart roster allocated ~64 geometries and 24

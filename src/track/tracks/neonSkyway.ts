@@ -19,6 +19,8 @@ export const neonSkyway: TrackDef = {
   boostPads: [{ t: 0.2 }, { t: 0.38 }],
   jumpRamps: [],
   noWallRanges: [{ from: 0.42, to: 0.68 }],
+  // Elevated skyway: the shoulder stays at deck level to the wall (M9).
+  offroadSurface: { kind: 'deck' },
   points: [
     { x: -8, y: 8, z: -62, width: 12 },
     { x: 34, y: 8, z: -60, width: 12 },
@@ -37,7 +39,9 @@ export const neonSkyway: TrackDef = {
     fogNear: 50,
     fogFar: 320,
     groundColor: 0x0a0c18,
-    roadColor: 0x1a1e2c,
+    // M9: brightened from 0x1a1e2c so the road reads against the night sky;
+    // emissive curbs and lane markings carry the rest of the contrast.
+    roadColor: 0x343e5e,
     curbColorA: 0xff4de0,
     curbColorB: 0x4dd8ff,
     wallColor: 0x22283c,

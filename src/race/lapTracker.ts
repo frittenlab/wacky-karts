@@ -96,14 +96,18 @@ export class LapTracker {
     }
 
     // Accumulate signed progress (handles the 1->0 wrap correctly).
-    this.progress += circularDelta(this.lastT, t);
+    const du = circularDelta(this.lastT, t);
+    this.progress += du;
     this.lastT = t;
 
     // Detect a forward pass of the next checkpoint: the position relative
-    // to the checkpoint wraps from just below 1 to just above 0.
+    // to the checkpoint wraps from just below 1 to just above 0. The
+    // movement must be forward - a backward step (reversing, or the M9
+    // respawn teleport behind the fall point) crossing the point half a
+    // lap from the checkpoint produces the same wrap and must not count.
     const u = mod1(t - this.nextCheckpoint / this.checkpointCount);
     const events = { ...NO_EVENTS };
-    if (this.prevU > 0.5 && u <= 0.5) {
+    if (du >= 0 && this.prevU > 0.5 && u <= 0.5) {
       this.passCheckpoint(t, events);
     }
     this.prevU = u;

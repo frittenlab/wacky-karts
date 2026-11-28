@@ -145,6 +145,8 @@ const SPECS: Record<SceneryKind, PropSpec> = {
 export function buildScenery(
   theme: TrackTheme,
   placements: readonly SceneryPlacement[],
+  /** Y of the plane the props stand on (M9: the track's terrain height). */
+  groundY: number = SCENERY_GROUND_Y,
 ): THREE.Group {
   const group = new THREE.Group();
   const byKind = new Map<SceneryKind, SceneryPlacement[]>();
@@ -175,7 +177,7 @@ export function buildScenery(
     // disposal pass must not free it.
     mesh.userData.sharedGeometry = true;
     list.forEach((p, i) => {
-      dummy.position.set(p.x, SCENERY_GROUND_Y + spec.baseOffset * p.scale, p.z);
+      dummy.position.set(p.x, groundY + spec.baseOffset * p.scale, p.z);
       dummy.rotation.set(0, p.yaw, 0);
       dummy.scale.set(p.scale, p.scale * spec.squashY, p.scale);
       dummy.updateMatrix();
@@ -191,8 +193,10 @@ export function buildScenery(
 export function buildSceneryForTrack(
   def: { id: string; scenery?: SceneryStyle; theme: TrackTheme },
   spline: Spline,
+  /** Y of the plane the props stand on (M9: the track's terrain height). */
+  groundY: number = SCENERY_GROUND_Y,
 ): THREE.Group {
   const style = def.scenery ?? 'forest';
   const placements = planScenery(spline, style, new Rng(seedFromId(def.id)));
-  return buildScenery(def.theme, placements);
+  return buildScenery(def.theme, placements, groundY);
 }

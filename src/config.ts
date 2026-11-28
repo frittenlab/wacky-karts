@@ -195,13 +195,31 @@ export const CONFIG = {
 
   track: {
     samplesPerSegment: 24,
-    /** Runoff distance between road edge and wall (u). */
-    wallMargin: 7,
+    /**
+     * Runoff distance between road edge and wall (u). M9: the off-road
+     * strip past the curb must stay at most ~6u so karts cannot wander
+     * into the landscape.
+     */
+    wallMargin: 6,
     wallHeight: 1.3,
     curbWidth: 0.7,
     groundSize: 600,
     /** Window (in samples) for hinted nearest-point searches. */
     nearestWindow: 40,
+    /**
+     * Continuity weight for full nearest rescans (M9): a candidate section
+     * this many arc-ununits away per world unit of proximity is penalised,
+     * so the search cannot jump to an opposite hairpin leg. Higher = more
+     * conservative.
+     */
+    nearestContinuityWeight: 0.35,
+    /**
+     * A hinted search whose best window hit is farther than this (u) treats
+     * the hint as garbage (the kart was teleported: spawn, respawn) and
+     * falls back to a global scan (M9). Legitimate states stay within
+     * runoff width + fall depth (~22u) of their nearest sample.
+     */
+    nearestStaleRadiusU: 30,
     /** Start grid: distance of slot 0 behind the line and per-slot spacing (u). */
     gridStartBack: 8,
     gridSlotSpacing: 4.5,
@@ -256,12 +274,70 @@ export const CONFIG = {
   },
 
   fall: {
-    /** How far below the road a kart must sink before respawning (u). */
-    depth: 4,
-    /** Respawn delay after falling off (s; PLAN.md §4.4). */
-    respawnSec: 1.5,
+    /**
+     * Falling phase length before the rescue (s): the kart tumbles, the
+     * camera looks down, controls are dead (M9).
+     */
+    rescueSec: 1.0,
+    /**
+     * Total time from falling off to driving again (s): rescue phase plus
+     * the fade/placement beat (M9: "about 1.5 s in total").
+     */
+    totalSec: 1.5,
+    /** Immediate rescue once this far below the road surface (u). */
+    dropDepth: 15,
+    /** Invulnerability after respawning (s): blinking, no item hits or
+     *  collision pushes (M9). */
+    invulnSec: 1.5,
+    /** A kart this far past the road edge on a no-wall section falls (u). */
+    edgeMargin: 1.5,
+    /** Respawn is pulled back at least this far behind the fall point (u). */
+    respawnPullbackU: 10,
+    /** Respawn is nudged forward until clear of other karts by this radius (u). */
+    respawnClearRadiusU: 2.6,
+    /** Tumble rotation speed while falling (rad/s). */
+    tumbleSpeed: 5,
+    /** Respawn-invulnerability blink rate (Hz, M9). */
+    blinkHz: 9,
     /** Speed kept after respawning (speed penalty, §4.4). */
     speedAfter: 0,
+  },
+
+  /**
+   * Road-surface markings (M9 readability): dashed centre line, checkered
+   * start line, night-time curb glow.
+   */
+  markings: {
+    /** Dash length and gap along the track (u). */
+    dashLenU: 2.2,
+    dashGapU: 3.4,
+    /** Half-width of a centre-line dash (u). */
+    dashHalfWidthU: 0.18,
+    /** Height of markings above the road surface (u; avoids z-fighting). */
+    yOffset: 0.02,
+    /** Checkered start-line cell size (u, square cells). */
+    startCellU: 1.1,
+    /** Checkered start-line rows along the track. */
+    startRows: 2,
+    /** Emissive intensity of night-track curbs (0 = off on day tracks). */
+    nightCurbGlow: 0.55,
+    /** Emissive intensity of night-track walls. */
+    nightWallGlow: 0.3,
+  },
+
+  /**
+   * Visible barriers at the containment boundary (M9): tyre walls on
+   * forest tracks, rock slabs in the desert; see track/barriers.ts.
+   */
+  barriers: {
+    /** Spacing between barrier segments along the wall line (u). */
+    spacingU: 3,
+    /** Tyre-wall colours (forest tracks). */
+    tyreColor: 0x1c1e22,
+    tyreStacks: 2,
+    /** Rock-slab scale range (desert tracks). */
+    rockMinScale: 0.8,
+    rockMaxScale: 1.4,
   },
 
   camera: {
@@ -284,6 +360,11 @@ export const CONFIG = {
     shadowArea: 45,
     /** Upper bound for the (adaptive) device pixel ratio. */
     maxPixelRatio: 2,
+    /** Player-following point light on night tracks (M9 readability). */
+    followLightHeight: 12,
+    followLightDistance: 55,
+    followLightIntensity: 260,
+    followLightDecay: 1.6,
   },
 
   /** Adaptive resolution + FPS readout (PLAN.md §7 M8 performance pass). */
@@ -322,6 +403,33 @@ export const CONFIG = {
       rock: 0x8d8d93,
       cactus: 0x3f8f4a,
     },
+  },
+
+  /** F4 debug overlay (PLAN.md §7 M9). Look data: render/ only. */
+  debug: {
+    /** Centre line, road edges, wall boundary line colors. */
+    centerColor: 0xffe066,
+    edgeColor: 0x4dd8ff,
+    wallColor: 0xff4de0,
+    /** Checkpoint rings and the start/finish ring. */
+    checkpointColor: 0x7dffb0,
+    startColor: 0xffffff,
+    /** Sim-position marker colors (AI / player). */
+    markerColor: 0xffa02e,
+    playerMarkerColor: 0xff3030,
+    /** Height of the drawn lines above the road surface (u). */
+    lineHeight: 0.15,
+    /** Size of the kart sim-position markers and height above the kart (u). */
+    markerSize: 0.55,
+    markerHeight: 2.2,
+    /** Checkpoint ring radii (u); the start ring is larger. */
+    checkpointRingInner: 0.8,
+    checkpointRingOuter: 1.3,
+    startRingInner: 1.6,
+    startRingOuter: 2.3,
+    /** DOM readout placement and font size (px). */
+    readoutInsetPx: 12,
+    readoutFontPx: 13,
   },
 
   audio: {

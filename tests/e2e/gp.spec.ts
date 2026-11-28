@@ -66,6 +66,18 @@ test('a full Grand Prix completes with no console errors', async ({ page }) => {
 
     const fps = await page.evaluate(() => window.__game?.fps ?? 0);
     console.info(`[gp] race ${race + 1}/3 (${GP_TRACKS[race]}) done, fps ~${fps.toFixed(0)}`);
+
+    // M9 containment self-check: the Race counts boundary escapes and
+    // wheels-off-surface ticks every tick of every kart (falling and
+    // respawning karts are exempt by design). A full AI race on this
+    // track must have zero of both (PLAN.md §7 M9 tests).
+    const containment = await page.evaluate(() => window.__game?.containment ?? null);
+    expect(containment, `race ${race} containment self-check`).toEqual({
+      escapes: 0,
+      worstOvershoot: 0,
+      surfaceErrors: 0,
+      worstSurfaceGap: 0,
+    });
   }
 
   // Podium -> main menu, and the whole cup ran without a single error.

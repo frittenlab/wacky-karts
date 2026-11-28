@@ -1,7 +1,9 @@
 import type { TrackQuery } from '../kart/Kart';
 import { CONFIG } from '../config';
-import type { Spline, NearestPoint } from './spline';
+import type { Spline, NearestPoint, TrackPoint } from './spline';
 import type { TrackDef } from './TrackDef';
+import { DECK_SURFACE } from './surface';
+import type { OffroadSurface } from './TrackDef';
 
 /**
  * Track query implementation used by karts and race logic: wraps a Spline
@@ -49,18 +51,27 @@ export function trackZones(def: ZoneDef, totalLength: number): TrackZones {
 
 export class SplineTrackQuery implements TrackQuery {
   readonly offroadSpeedFactor: number;
+  readonly offroadSurface: OffroadSurface;
+  readonly lengthU: number;
   private readonly zones: TrackZones;
 
   constructor(
-    def: Pick<TrackDef, 'offroadSpeedFactor'> & ZoneDef,
+    def: Pick<TrackDef, 'offroadSpeedFactor'> & ZoneDef & Partial<Pick<TrackDef, 'offroadSurface'>>,
     private readonly spline: Spline,
   ) {
     this.offroadSpeedFactor = def.offroadSpeedFactor;
+    this.offroadSurface = def.offroadSurface ?? DECK_SURFACE;
+    this.lengthU = spline.totalLength;
     this.zones = trackZones(def, spline.totalLength);
   }
 
-  nearest(x: number, z: number, hint?: number): NearestPoint {
-    return this.spline.nearest(x, z, hint);
+  nearest(x: number, z: number, hint?: number, y?: number): NearestPoint {
+    return this.spline.nearest(x, z, hint, y);
+  }
+
+  pointAt(t: number): TrackPoint {
+    const p = this.spline.getPointAt(t);
+    return { t: p.t, pos: p.pos, tangent: p.tangent, width: p.width };
   }
 
   /** True when a boost pad (§4.4) covers arc position t. */

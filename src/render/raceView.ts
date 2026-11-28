@@ -4,11 +4,13 @@ import type { Kart, KartRenderState } from '../kart/Kart';
 import type { ItemRenderState } from '../items/ItemSystem';
 import type { Spline } from '../track/spline';
 import type { TrackDef } from '../track/TrackDef';
+import { DECK_SURFACE, type OffroadSurface } from '../track/surface';
 import { ChaseCamera } from './ChaseCamera';
 import { createKartModel, type KartModel } from './kartModel';
 import { Renderer } from './Renderer';
 import { DriftSparks } from './sparks';
 import { buildTrack } from './TrackBuilder';
+import { DebugOverlay, type DebugTelemetry } from './debugOverlay';
 
 /**
  * Rendering side of a race (PLAN.md §4.9 layering rule): owns the Renderer,
@@ -23,13 +25,32 @@ interface KartVisual {
   model: KartModel;
   sparks: DriftSparks;
   shield: THREE.Mesh;
+  /** Rescue light beam shown while the kart waits to respawn (M9). */
+  beam: THREE.Mesh;
 }
 
 export class RaceView {
   private readonly renderer: Renderer;
   private readonly chaseCamera: ChaseCamera;
+  private readonly debug: DebugOverlay;
   private readonly visuals: KartVisual[] = [];
   private trackGroup: THREE.Group | null = null;
+  /** Kart body colours, parallel to `visuals` (for the debug markers). */
+  private kartColors: readonly number[] = [];
+  /** Off-road surface of the loaded track, for the debug readout (M9). */
+  private surface: OffroadSurface = DECK_SURFACE;
+  /** Seconds since view creation; drives the invulnerability blink (M9). */
+  private clock = 0;
+  /** Full-screen fade while the player is being rescued (M9). */
+  private readonly fadeEl: HTMLDivElement;
+  private readonly beamGeometry = new THREE.CylinderGeometry(0.9, 0.9, 24, 10, 1, true);
+  private readonly beamMaterial = new THREE.MeshBasicMaterial({
+    color: 0x4dd8ff,
+    transparent: true,
+    opacity: 0.35,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
 
   // Item visuals (§4.3), pooled to the counts the ItemSystem reports.
   private readonly boxMeshes: THREE.Mesh[] = [];
@@ -68,6 +89,19 @@ export class RaceView {
   constructor(container: HTMLElement) {
     this.renderer = new Renderer(container);
     this.chaseCamera = new ChaseCamera(this.renderer.camera);
+    this.debug = new DebugOverlay(container);
+    this.renderer.add(this.debug.group);
+
+    this.fadeEl = document.createElement('div');
+    this.fadeEl.style.cssText = [
+      'position:absolute',
+      'inset:0',
+      'background:#04050a',
+      'opacity:0',
+      'pointer-events:none',
+      'z-index:30',
+    ].join(';');
+    container.appendChild(this.fadeEl);
   }
 
   /** Build and add all track meshes for a track definition. */
@@ -86,8 +120,11 @@ export class RaceView {
       });
     }
     this.renderer.setTheme(def.theme);
+    this.beamMaterial.color.set(def.theme.accentColor);
+    this.surface = def.offroadSurface ?? DECK_SURFACE;
     this.trackGroup = buildTrack(def, spline);
     this.renderer.add(this.trackGroup);
+    this.debug.loadTrack(spline, this.surface);
   }
 
   /** Remove all kart visuals (rosters are rebuilt per race). */
@@ -95,9 +132,12 @@ export class RaceView {
     for (const visual of this.visuals) {
       this.renderer.remove(visual.model.group);
       this.renderer.remove(visual.sparks.object);
+      this.renderer.remove(visual.beam);
       visual.sparks.dispose();
     }
     this.visuals.length = 0;
+    this.kartColors = [];
+    this.debug.setKartColors(this.kartColors);
   }
 
   /** Add one kart visual; call once per kart, in kart order. */
@@ -107,14 +147,24 @@ export class RaceView {
     const shield = new THREE.Mesh(this.shieldGeometry, this.shieldMaterial);
     shield.visible = false;
     model.group.add(shield);
+    const beam = new THREE.Mesh(this.beamGeometry, this.beamMaterial);
+    beam.visible = false;
     this.renderer.add(model.group);
     this.renderer.add(sparks.object);
-    this.visuals.push({ model, sparks, shield });
+    this.renderer.add(beam);
+    this.visuals.push({ model, sparks, shield, beam });
+    this.kartColors = [...this.kartColors, color];
+    this.debug.setKartColors(this.kartColors);
   }
 
   /** Snap the camera behind a kart (race start / restart). */
   snapBehind(state: KartRenderState): void {
     this.chaseCamera.snapBehind(state);
+  }
+
+  /** F4: toggle the M9 debug overlay. Returns the new visibility. */
+  toggleDebug(): boolean {
+    return this.debug.toggle();
   }
 
   /** Smoothed frames per second (M8 performance readout). */
@@ -160,7 +210,8 @@ export class RaceView {
 
   /**
    * Sync all visuals and the camera for one rendered frame, then render.
-   * Reads simulation state only; never mutates it.
+   * Reads simulation state only; never mutates it. `telemetry` feeds the
+   * F4 debug readout (M9) and may be null outside a race.
    */
   render(
     karts: readonly Kart[],
@@ -168,29 +219,55 @@ export class RaceView {
     alpha: number,
     frameDt: number,
     lookBack: boolean,
+    telemetry: DebugTelemetry | null = null,
   ): void {
+    this.clock += frameDt;
+    // Respawn-invulnerability blink (M9): visible ~half the time at blinkHz.
+    const blinkOn = Math.floor(this.clock * CONFIG.fall.blinkHz) % 2 === 0;
+
     for (let i = 0; i < karts.length; i++) {
       const kart = karts[i]!;
       const visual = this.visuals[i]!;
       const s = kart.renderState(alpha);
-      // A kart waiting to respawn after a fall (§4.4) is hidden.
-      const visible = !kart.respawning;
+      // A kart waiting to respawn after a fall (§4.4) is hidden; a
+      // blink-invulnerable kart (M9) flickers.
+      const visible = !kart.respawning && (!kart.invulnerable || blinkOn);
       visual.model.group.visible = visible;
       visual.sparks.object.visible = visible;
       visual.model.group.position.set(s.x, s.y, s.z);
-      // Spin-out visual: two full turns across the spin, ending back on the
-      // heading (4*pi wraps to 0), so it blends in and out seamlessly.
-      visual.model.group.rotation.y =
-        s.heading + (kart.spinning ? kart.spinPhase * Math.PI * 4 : 0);
+      // Body attitude (M9): ground pitch follows the driven surface, and a
+      // falling kart tumbles. Spin-out adds two full turns on yaw (4*pi
+      // wraps to 0, blending in and out seamlessly).
+      const pitch = kart.falling ? kart.tumbleAngle : -kart.groundPitch;
+      const roll = kart.falling ? kart.tumbleAngle * 0.6 : 0;
+      visual.model.group.rotation.set(
+        pitch,
+        s.heading + (kart.spinning ? kart.spinPhase * Math.PI * 4 : 0),
+        roll,
+      );
       visual.model.setSteer(s.steerAngle);
       visual.model.spinWheels(kart.speed * frameDt);
       visual.sparks.update(frameDt, s, kart.drifting, kart.driftLevel);
       visual.shield.visible = visible && kart.shielded;
+
+      // Rescue beam (M9): a soft light column at the respawn point while
+      // the kart is frozen in the fade/placement beat.
+      const target = kart.respawnTarget;
+      visual.beam.visible = target !== null;
+      if (target) {
+        visual.beam.position.set(target.x, target.y + 12, target.z);
+        visual.beam.rotation.y += frameDt * 2;
+      }
     }
+
+    // Full-screen fade across the player's rescue beat (M9): dark in fast,
+    // hold, dark out fast.
+    this.fadeEl.style.opacity = player.respawning ? this.fadeAmount(player).toFixed(3) : '0';
 
     const s = player.renderState(alpha);
     this.renderer.updateShadowTarget(s.x, s.z);
-    this.chaseCamera.update(frameDt, s, lookBack);
+    this.renderer.updateFollowLight(s.x, s.y, s.z);
+    this.chaseCamera.update(frameDt, s, lookBack, player.falling);
 
     // FOV widens slightly during a boost (PLAN.md §4.9).
     const targetFov = player.boosting
@@ -201,6 +278,7 @@ export class RaceView {
     camera.updateProjectionMatrix();
 
     this.renderer.tickPerformance(frameDt);
+    this.debug.update(karts, player, telemetry);
     this.renderer.render();
   }
 
@@ -213,12 +291,28 @@ export class RaceView {
     this.slickGeometry.dispose();
     this.orbGeometry.dispose();
     this.shieldGeometry.dispose();
+    this.beamGeometry.dispose();
     this.boxMaterial.dispose();
     this.slickMaterial.dispose();
     this.bouncerMaterial.dispose();
     this.seekerMaterial.dispose();
     this.shieldMaterial.dispose();
+    this.beamMaterial.dispose();
+    this.fadeEl.remove();
+    this.debug.dispose();
     this.renderer.dispose();
+  }
+
+  /**
+   * Fade opacity for the player's rescue window (M9): 0 -> 1 over the first
+   * 35%, 1 through the middle, 1 -> 0 over the last 35%.
+   */
+  private fadeAmount(player: Kart): number {
+    const window = Math.max(CONFIG.fall.totalSec - CONFIG.fall.rescueSec, 0.01);
+    const p = 1 - player.respawnRemaining / window; // 0 -> 1 across the beat
+    if (p < 0.35) return p / 0.35;
+    if (p > 0.65) return (1 - p) / 0.35;
+    return 1;
   }
 
   /** Grow a mesh pool to `count` meshes, hiding any surplus. */

@@ -18,6 +18,9 @@ export const meadowLoop: TrackDef = {
   boostPads: [{ t: 0.3 }, { t: 0.88 }],
   jumpRamps: [],
   noWallRanges: [],
+  // Grass runoff blends down to the meadow floor (M9): the kart's wheels
+  // follow the embankment the renderer draws, no more hovering.
+  offroadSurface: { kind: 'ground', y: 0 },
   points: [
     { x: -20, y: 0, z: -70, width: 18 },
     { x: 30, y: 0, z: -72, width: 18 },

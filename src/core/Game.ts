@@ -102,8 +102,13 @@ export class Game {
   };
 
   /** Any keypress unlocks WebAudio (browser autoplay policy, §4.8). */
-  private readonly onAnyKey = (): void => {
+  private readonly onAnyKey = (event: Event): void => {
     this.sfx.unlock();
+    // F4 toggles the M9 debug overlay (read-only view of sim state).
+    if ((event as KeyboardEvent).code === 'F4') {
+      const on = this.view.toggleDebug();
+      console.info(`[game] debug overlay ${on ? 'on' : 'off'}`);
+    }
   };
 
   constructor(container: HTMLElement) {
@@ -225,6 +230,27 @@ export class Game {
 
   get kartCount(): number {
     return this.karts.length;
+  }
+
+  /**
+   * Containment self-check of the running race (M9 smoke-test helper):
+   * boundary escapes and wheels-off-surface ticks accumulated since the
+   * race started. Both must stay 0 for the whole race.
+   */
+  get containment(): {
+    escapes: number;
+    worstOvershoot: number;
+    surfaceErrors: number;
+    worstSurfaceGap: number;
+  } | null {
+    const race = this.race;
+    if (!race) return null;
+    return {
+      escapes: race.containmentEscapes,
+      worstOvershoot: race.containmentWorstOvershoot,
+      surfaceErrors: race.containmentSurfaceErrors,
+      worstSurfaceGap: race.containmentWorstSurfaceGap,
+    };
   }
 
   /** True once at least one AI opponent is rolling (smoke-test helper). */
@@ -434,7 +460,13 @@ export class Game {
   render(alpha: number, frameDt: number): void {
     if (!this.raceLoaded) return;
     this.view.syncItems(this.items!.renderState, frameDt);
-    this.view.render(this.karts, this.player, alpha, frameDt, this.input.isDown('lookBack'));
+    const tracker = this.race!.stateOf(this.player).tracker;
+    this.view.render(this.karts, this.player, alpha, frameDt, this.input.isDown('lookBack'), {
+      lap: tracker.currentLap,
+      totalLaps: tracker.totalLaps,
+      nextCheckpoint: tracker.nextCheckpoint,
+      checkpointCount: tracker.checkpointCount,
+    });
     if (this.state === 'countdown' || this.state === 'racing') this.updateHud();
   }
 
@@ -478,7 +510,9 @@ export class Game {
       const kart = this.karts.find((k) => k.id === gridOrder[slot]);
       if (!kart) throw new Error(`beginRace: no kart for grid slot ${slot}`);
       const grid = this.spline.gridPosition(slot, total);
-      kart.resetTo(grid.x, grid.y, grid.z, grid.heading);
+      // Seed the nearest-sample hint so the first tick after placement does
+      // not need a global rescan (M9 root cause #1).
+      kart.resetTo(grid.x, grid.y, grid.z, grid.heading, this.spline.nearest(grid.x, grid.z).index);
     }
 
     this.raceCount++;

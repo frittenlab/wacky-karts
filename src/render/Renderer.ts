@@ -16,6 +16,8 @@ export class Renderer {
   private readonly sun: THREE.DirectionalLight;
   private readonly hemi: THREE.HemisphereLight;
   private readonly ambient: THREE.AmbientLight;
+  /** Player-following point light, enabled on night tracks (M9). */
+  private readonly followLight: THREE.PointLight;
   private readonly onResize = (): void => this.resize();
   /** Frame-time monitor backing the FPS readout + adaptive resolution. */
   private readonly perf = new FpsMonitor();
@@ -62,6 +64,15 @@ export class Renderer {
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
 
+    this.followLight = new THREE.PointLight(
+      0xffffff,
+      0,
+      CONFIG.renderer.followLightDistance,
+      CONFIG.renderer.followLightDecay,
+    );
+    this.followLight.visible = false;
+    this.scene.add(this.followLight);
+
     window.addEventListener('resize', this.onResize);
   }
 
@@ -76,6 +87,11 @@ export class Renderer {
       this.hemi.color.set(0x334466);
       this.ambient.intensity = 0.55;
       this.ambient.color.set(0x8090c0);
+      // M9: a soft accent-coloured light travels with the player so the
+      // road ahead stays readable on night tracks.
+      this.followLight.color.set(theme.accentColor);
+      this.followLight.intensity = CONFIG.renderer.followLightIntensity;
+      this.followLight.visible = true;
     } else {
       this.sun.intensity = 1.4;
       this.sun.color.set(0xfff4e0);
@@ -83,7 +99,13 @@ export class Renderer {
       this.hemi.color.set(0xdff0ff);
       this.ambient.intensity = 0.25;
       this.ambient.color.set(0xffffff);
+      this.followLight.visible = false;
     }
+  }
+
+  /** Move the night player light above the given position (M9). */
+  updateFollowLight(x: number, y: number, z: number): void {
+    this.followLight.position.set(x, y + CONFIG.renderer.followLightHeight, z);
   }
 
   add(object: THREE.Object3D): void {

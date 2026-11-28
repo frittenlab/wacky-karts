@@ -1,4 +1,4 @@
-# PLAN.md — "Turbo Karts": a browser kart racer on Kubernetes
+# PLAN.md — "Wacky Karts": a browser kart racer on Kubernetes
 
 > **For the implementing agent:** Read this whole file before you write any code.
 > Do the milestones **in order**. Finish each one with all quality gates passing
@@ -30,11 +30,11 @@ or OpenShift with a Helm chart.
 
 ### Hard rules
 
-1. **No Nintendo IP.** Do not use any Mario names, characters, item names, sounds, music or track names. Everything has to be original.
-2. **No external asset downloads at runtime.** Generate every asset in code (procedural geometry, canvas textures, WebAudio synth sounds) or commit it to the repo. The app has to work in an air-gapped cluster.
+1. **No Nintendo IP.** Do not use any Mario names, characters, item names, logos, art, sounds, music or track names. **Track layouts may be inspired by** well-known kart racing tracks and reuse their typical elements (figure-8 with a bridge, canyon with a split route, a long technical sky track with a spiral), but must not be a 1:1 recreation of a specific named course. Visual design, names and theming stay original.
+2. **No external asset downloads at runtime.** Up to M13, generate every asset in code (procedural geometry, canvas textures, WebAudio synth sounds). From M14 on, CC0-licensed asset files may be committed to the repo (see M14). The app has to work in an air-gapped cluster either way.
 3. **No CDN links.** Everything is bundled by Vite.
 4. **Do not access any cluster, kubeconfig or SSH key.** Deployment is validated offline only (`helm lint`, `helm template`, `kubeconform`).
-5. Keep dependencies minimal. Allowed runtime dependency: `three`. Anything else needs a written justification in `docs/DECISIONS.md`.
+5. Keep dependencies minimal. Allowed runtime dependency: `three` (including its `examples/jsm` add-ons such as `EffectComposer`, `GLTFLoader` and `KTX2Loader`). Anything else needs a written justification in `docs/DECISIONS.md`.
 
 ---
 
@@ -185,41 +185,52 @@ turbo-karts/
 
 ### 4.4 Tracks
 
-Each track is data (`TrackDef`): closed Catmull-Rom control points (x, y, z), road width per point, checkpoints, start grid (8 slots), item box rows, boost pads, jump ramps, theme (colors, sky, decoration).
+Each track is data (`TrackDef`): one or more Catmull-Rom splines with control points (x, y, z), road width and banking per point, checkpoints, start grid (8 slots), item box rows, boost pads, jump ramps, hazards, optional alternative routes, and theme (colors, sky, decoration).
 
-| #   | Name            | Difficulty | Features                                                                                                                        |
-| --- | --------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | **Meadow Loop** | Easy       | Wide road, gentle curves, a few boost pads, trees and hills. Good for learning to drift.                                        |
-| 2   | **Dune Canyon** | Medium     | Elevation changes, 2 jump ramps, a narrow canyon section, sand off-road that is extra slow (× 0.4)                              |
-| 3   | **Neon Skyway** | Hard       | Night theme, glowing edges, tight hairpins, sections with no walls where falling off = respawn after 1.5 s with a speed penalty |
+The three tracks must have **clearly different layouts**: different shapes on the minimap, different lengths, different elevation profiles. Layouts may be **inspired by** well-known kart racing tracks and follow the genre's design principles (an easy circuit first, harder and longer tracks later), but must not be a 1:1 recreation of a specific named course (see §1, rule 1).
 
-- Every track has 3 laps and takes about 50–80 s per lap for a good player.
-- `TrackBuilder` generates the road mesh (extruded ribbon along the spline), the curbs, the walls and decoration, all from primitives.
-- The minimap is drawn from the same spline, viewed from the top, on a 2D canvas.
+| #   | Name            | Difficulty | Layout and features                                                                                                                                                                                                                                                                                                                                                                                                           |
+| --- | --------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | **Meadow Loop** | Easy       | **Figure-8** that crosses itself once on a bridge (one half of the lap drives under it, the other over it). Long start/finish straight, a gentle S-bend, one wide hairpin for practising drifts, a fast sweeping curve up onto the bridge. Hazard: hay bales at corner edges (slow you down on contact). Shortcut: a short cut across the grass inside the hairpin that only pays off with a Nitro.                           |
+| 2   | **Dune Canyon** | Medium     | **Winding canyon** with strong elevation: a climb after the start, then a long descent with 2–3 jumps. A **split route**: a wide, safe path on the canyon floor and a narrow, shorter ledge along the cliff with no outer wall; both rejoin. A tunnel through a rock arch. Hazards: sand pits (off-road × 0.4) and tumbleweeds that roll across the road. Shortcut: a ramp over a gap that cuts a corner if hit with a boost. |
+| 3   | **Neon Skyway** | Hard       | **Longest and most technical** layout: tight hairpins, chicanes, sections without walls (falling off = respawn after 1.5 s with a speed penalty). A **banked spiral** climbing upwards, then a fast drop. A **gap jump** with a boost pad and ramp. Hazard: moving barriers or laser gates that open and close in a rhythm. Finale: a long, slightly banked last curve back to the start gantry.                              |
+
+- Every track has 3 laps and takes about 50–80 s per lap for a good player. Neon Skyway may go up to 90 s.
+- Minimum corner radius must be drivable at full speed with a drift (validate in tests).
+- `TrackBuilder` generates the road mesh (extruded ribbon along the spline, with banking), curbs, walls, bridges, tunnels and decoration.
+- **Start/finish gantry** at checkpoint 0, placed and rotated from the track data (perpendicular to the track), never by hand:
+  - Two posts at the road edges and a crossbar with a checkered pattern and a "START / FINISH" label
+  - A checkered stripe painted across the road below it, visible from the chase camera
+  - Themed per track: Meadow Loop = painted wood or metal gantry with flags on the posts; Dune Canyon = weathered cloth banner between two rock pillars, sagging slightly and swaying in the wind; Neon Skyway = glowing frame with an emissive checkered pattern that pulses during the final lap
+  - The posts have collision and never block the road
+- The minimap is drawn from the same splines, viewed from the top, on a 2D canvas. Bridges are drawn so the crossing is readable (the upper road drawn on top).
 
 ### 4.5 Lap counting and positions
 
-- Each kart stores `progress = lap + t`, where `t ∈ [0,1)` is the normalized arc position of the nearest spline point.
+- Each kart stores `progress = lap + t`, where `t ∈ [0,1)` is the normalized arc position on the main route.
+- **Nearest-point queries must be local and 3D:** search only a window around the kart's last known `t` (e.g. ±10% of the lap), and use 3D distance including height. This stops karts from snapping to the wrong section of road at bridges, spirals, hairpins that run close together, and alternative routes.
+- **Alternative routes** have their own splines and checkpoints. Each route checkpoint maps to a `t` on the main route, so taking the short or the long path both count as a valid lap and positions stay correct.
 - Checkpoints, about 8 per track, have to be passed in order. A lap counts only when every checkpoint has been passed, which stops people from shortcutting backwards over the line.
 - Race position = karts sorted by `progress`, descending; finished karts are ranked by finish time.
 - Wrong-way detection: if the kart's heading points against the spline tangent for more than 1.5 s, show "WRONG WAY".
 
 ### 4.6 AI
 
+- **Route choice:** at a split, Easy AI always takes the safe route, Normal picks randomly (seeded), Hard takes the risky route more often.
 - Each AI follows a **racing line**: the track spline with a per-AI lateral offset that changes smoothly over time. Steering is pure pursuit toward a lookahead point 8–15 units ahead, scaled by speed.
 - It drifts on curves where the curvature is above a threshold.
 - It uses items with simple rules: Nitro on straights, Oil Slick when a kart is close behind, orbs when a target is in range or ahead.
 - **Rubber-banding:** AI max speed is scaled ±8% based on the distance to the player, so races stay close.
 - Difficulty (set in the menu): Easy / Normal / Hard. It changes the max speed scale, how much the line wobbles and how smart the item use is.
-- AI racers get 7 original names and colors (e.g. "Volt", "Pepper", "Rusty", "Mika", "Bolt", "Juniper", "Zed").
+- AI racers get 7 original names and colors (e.g. "Volt", "Pepper", "Rusty", "Mika", "Bolt", "Juniper", "Zed"). From M13 on, these become full characters with their own look and kart (see M13).
 
 ### 4.7 Modes and flow
 
 ```text
 Title
  └─ Main Menu
-     ├─ Grand Prix → Difficulty → Racer color select → Race 1 → Results → Race 2 → Results → Race 3 → Results → GP Standings → Podium → Main Menu
-     ├─ Single Race → Track select (3 cards with a minimap preview) → Difficulty → Race → Results → [Retry | Track select | Main Menu]
+     ├─ Grand Prix → Difficulty → Character & kart select → Race 1 → Results → Race 2 → Results → Race 3 → Results → GP Standings → Podium → Main Menu
+     ├─ Single Race → Track select (3 cards with a minimap preview) → Difficulty → Character & kart select → Race → Results → [Retry | Track select | Main Menu]
      └─ Controls (static help screen)
 ```
 
@@ -237,14 +248,14 @@ Big position display ("3rd"), lap counter "Lap 2/3", race timer, item slot, mini
 
 - **Layering rule:** all rendering code lives in `src/render/` and `src/track/TrackBuilder.ts`. Game logic must not depend on how things look, so a later graphics milestone can swap the graphics without touching `race/`, `kart/` or `items/`.
 - Chase camera behind and above the kart with smooth follow (lerp). The field of view widens slightly during a boost. `Q` shows a rear view.
-- Low-poly look: flat-shaded primitives, one directional light with shadows on the player kart only, fog for depth.
+- Low-poly look for M1–M13: flat-shaded primitives, one directional light with shadows on the player kart only, fog for depth. M14 replaces this with textured PBR graphics.
 - Performance target: a steady 60 fps on an integrated GPU at 1080p. Use instanced meshes for repeated decoration.
 
 ### 4.10 Audio
 
 - All sound is synthesized with WebAudio: an engine oscillator whose pitch follows speed, drift noise, boost whoosh, item pickup chime, hit thud, countdown beeps.
 - Start the audio context on the first keypress, to satisfy browser autoplay rules.
-- Master volume and mute toggle in the menu. Background music is optional (a simple procedural loop), and off by default is fine.
+- Master volume and mute toggle in the menu. From M10 on: chiptune music and separate Master / Music / Sound effects volumes (see M10).
 
 ---
 
@@ -301,7 +312,7 @@ make check       # all of the above except image
 5. From milestone 7 on, also: `hadolint deploy/Dockerfile`, `helm lint`, and `kubeconform` on the rendered manifests
 6. Manual smoke test in `npm run dev`: describe what you checked in the milestone commit message
 
-**Unit tests are required for:** lap and checkpoint logic (including the reverse-over-the-line exploit), position sorting, GP points and tie-breaks, GP grid order, drift charge levels, spline nearest-point queries, and the item roll table (seeded RNG).
+**Unit tests are required for:** lap and checkpoint logic (including the reverse-over-the-line exploit), position sorting, GP points and tie-breaks, GP grid order, drift charge levels, spline nearest-point queries, the item roll table (seeded RNG), and, from M9 on, track containment (see M9).
 
 ---
 
@@ -347,6 +358,294 @@ Dockerfile, nginx.conf, Helm chart, Makefile targets, README section on building
 Performance pass (60 fps target, instancing), tuning (AI difficulty, item balance), a controls help screen, focus-loss handling, final README with screenshots described in text.
 **Done when:** every gate passes and no console errors appear during a full GP.
 
+### M9: Track containment fixes and debug view
+
+**Problem seen in play-testing:** karts can leave the track during a race, and karts sometimes look as if they are not on the track any more. Find the root cause before fixing it, and write down what it was in `docs/DECISIONS.md`.
+
+#### Debug view (build this first)
+
+- `F4` toggles a debug overlay drawn on top of the scene: the spline centre line, the road edges, the wall boundaries, the checkpoints, the start/finish line, and a marker at each kart's **simulated** position (from the physics state, not the render transform).
+- An on-screen readout for the player kart: `t`, lap, distance from the centre line, height of the road surface vs kart height, airborne flag, current checkpoint.
+- The overlay lives in `render/` and only reads simulation state (§4.9).
+
+#### Check and fix all likely causes
+
+1. **Tunnelling at high speed:** with boost or mini-turbo, a kart can move past the boundary within one simulation step. Fix with sub-steps or a swept check, so the boundary is tested along the whole movement of the step.
+2. **Nearest point jumps to the wrong part of the track** at tight corners or where road sections run close together. Fix with a local, 3D search around the last known `t` (§4.5).
+3. **Wall check skipped while airborne:** karts land outside the walls after jumps. Keep containment active in the air and clamp the landing position inside the walls.
+4. **Kart-vs-kart pushes** move a kart through a wall. Resolve wall containment _after_ kart-vs-kart collision in every step.
+5. **Height mismatch:** the kart's `y` doesn't follow the road surface (slopes, ramps, banking), so it floats or sinks. Set `y` from the same surface the road mesh is built from, and align the kart's pitch and roll with the surface normal.
+6. **Visual vs physics mismatch:** the road mesh must be built from exactly the same spline, width and banking data that physics uses. One source of truth, no separate scaling or offsets.
+7. **Render interpolation:** `renderState(alpha)` must interpolate between the previous and current simulation state correctly, and must not interpolate across a respawn (teleport = snap, no blending).
+
+#### Track readability (seen on Neon Skyway)
+
+A play-test screenshot of Neon Skyway shows the kart on an almost black surface next to a single glowing blue-purple strip, with floating cyan posts around it. It's impossible to tell where the road is. Use the debug overlay to find out whether the kart is really off the road or the road surface is just invisible, and fix both:
+
+- The road surface must be clearly visible against the background on every track: a road colour that contrasts with the void or terrain, **glowing edge strips on both sides** on Neon Skyway, plus lane markings or a subtle grid texture on the road.
+- Decoration must never look like the road edge, and must be grounded: no floating posts.
+- Item boxes, boost pads and hazards sit on the road (within the road width), not beside it. Add a test for this.
+- The karts must be lit well enough to read on every track. On Neon Skyway add a light that follows the player, rim lighting or emissive accents on the karts, so they aren't almost black.
+- The start/finish line and checkpoints must not be confused with side roads (the light stripe crossing the road in the screenshot).
+
+#### Hovering and missing boundaries (seen on Meadow Loop)
+
+A second play-test screenshot from Meadow Loop shows the player kart on open grass far away from the road (the road with red/white curbs is off to the side), among trees and rocks, with **no visible wall or barrier anywhere**. The kart's **shadow is clearly separated from it**, falling well behind and below the kart, so the kart is hovering above the ground.
+
+- **Ground height:** the kart's height must come from the surface actually under it: the road surface on the road, and the terrain height off-road. The wheels must touch the ground everywhere. Add a check in the debug overlay that shows the gap between the wheels and the ground.
+- **The shadow is a check:** after the fix, the shadow must sit directly under the kart whenever it's not airborne.
+- **Visible boundaries on tracks with walls:** the containment boundary must have something visible at its exact position: tyre walls, fences or barriers on Meadow Loop, rock walls in Dune Canyon. The player must never be stopped by an invisible wall, or drive far away from the road without one.
+- **Limit the off-road area:** the off-road strip between the curb and the boundary is at most about 6 units wide (in `config.ts`), so you can cut a corner across the grass but never wander off into the landscape.
+- Decoration such as trees and rocks sits outside the boundary, or has its own collision if it's inside.
+
+#### Falling off and respawning
+
+On sections **without walls** (Neon Skyway's open edges, Dune Canyon's cliff ledge from M11), a kart that leaves the road must fall off and be put back, never keep driving next to the road.
+
+1. **Fall:** once a kart is beyond the road edge (plus a small margin) on a section without walls, it loses grip, falls under gravity and tumbles slightly. Steering and accelerating do nothing while falling. The chase camera stops following downwards and looks down at the falling kart.
+2. **Rescue:** after about 1 s of falling (or when the kart drops 15 units below the road), the screen briefly fades, and an original rescue effect (e.g. a small hover drone or a beam of light) lifts the kart back. No Nintendo characters (§1, rule 1).
+3. **Respawn point:** the **last valid position on the road**: the last checkpoint segment the kart was on, placed on the centre line, facing along the track, at least 10 units before the edge it fell from, and not inside another kart.
+4. **Penalty:** about 1.5 s in total from falling to driving again. The kart restarts from standstill and has 1.5 s of invulnerability (shown by blinking), during which it can't be hit by items or pushed off again.
+5. **Race state is kept:** lap, checkpoints passed, held item and race time stay. Progress continues from the respawn point. Falling off can never count as passing a checkpoint or a lap, and can never be used as a shortcut.
+6. **AI karts** fall and respawn by the same rules. The AI should rarely fall off on Easy, and only through collisions or items on Hard.
+7. **Sound and HUD:** a short falling sound and a rescue jingle (8-bit style from M10 once that exists); the minimap shows the kart at its respawn point.
+
+Sections **with walls** keep the M9 containment rules: the wall pushes the kart back and it never falls off.
+
+#### M9 tests
+
+- A kart driving straight at a wall at maximum boost speed (+ level-3 mini-turbo), from every angle between 10° and 90°, never ends up outside the boundary (tested at 50 points around each track).
+- A kart landing from every jump ramp lands inside the walls.
+- Two karts pushed together against a wall both stay inside.
+- At every sample point along each track, the kart `y` matches the road surface within 0.05 units.
+- Nearest-point queries return the correct section of road at every place where two road sections are within 20 units of each other (horizontally or vertically).
+- A kart driven off a wall-less edge falls, respawns on the road within 2 s, facing along the track, with lap, checkpoints, item and race time unchanged.
+- Falling off at any point never advances lap or checkpoint progress (no shortcut through respawning), tested at 20 points along each wall-less section.
+- A respawned kart never spawns inside another kart or outside the road.
+- Off-road (on grass or sand, inside the boundary) the kart's wheels are within 0.05 units of the terrain surface, sampled at 50 points per track.
+- At every sample point of each track's boundary there is a visible barrier mesh at the same position (within 0.5 units).
+- A Playwright check: a full AI-only race on each track where no kart's distance from the centre line ever exceeds the wall boundary, and no kart is ever more than 0.5 units above or below the road surface while not airborne.
+
+**Done when:** all gates pass, all the tests above pass, the debug overlay works on all three tracks, the road is clearly readable on all three tracks (including Neon Skyway at night), falling off and respawning works for the player and the AI, and the root cause is documented in `docs/DECISIONS.md`.
+
+### M10: 8-bit music and sound fix
+
+**Problem seen in play-testing:** one sound is annoying (most likely a constant tone such as the engine hum). First list every continuous or repeating sound in the game in `docs/DECISIONS.md`, then fix it as described below.
+
+#### Chiptune music engine (`src/audio/music.ts`)
+
+- Synthesized with WebAudio in the style of classic 8-bit consoles: **2 pulse channels** (duty cycle 12.5%, 25% or 50%) for melody and harmony, **1 triangle channel** for bass, **1 noise channel** for drums (kick, snare, hi-hat from filtered noise bursts).
+- A small **sequencer**: songs are data in `src/audio/songs/*.ts` (tempo, patterns, note lists per channel, loop point). Schedule notes ahead on the `AudioContext` clock with a lookahead loop, not with `setTimeout` timing alone, so the music doesn't drift or stutter.
+- Simple envelopes per note (attack/decay) and optional vibrato and arpeggios, the typical chiptune tricks.
+- All melodies are **original compositions**. Do not recreate any Nintendo or other existing game music (§1, rule 1).
+
+#### Songs
+
+| Song               | Mood                                                                                          |
+| ------------------ | --------------------------------------------------------------------------------------------- |
+| Title / menu theme | Catchy, mid-tempo, loops seamlessly                                                           |
+| Meadow Loop        | Bright, upbeat, major key                                                                     |
+| Dune Canyon        | Driving rhythm, desert or western flavour, minor key                                          |
+| Neon Skyway        | Fast, energetic, synth-style arpeggios                                                        |
+| Final lap          | The current track's song plays about 10% faster, starting when the "FINAL LAP" banner appears |
+| Race results       | Short jingle: a happy one for 1st–3rd, a calmer one for 4th–8th                               |
+| GP podium          | Short victory fanfare                                                                         |
+
+- Each track song loops for at least 60 s before repeating, so it doesn't get repetitive within a lap.
+- Smooth transitions: a short fade-out when switching songs, and the music pauses with the pause menu.
+
+#### Sound effects in the same style
+
+- Rework the SFX as chiptune sounds: countdown beeps, item pickup, item use, hits and spin-outs, boost, drift sparks, lap complete, wrong way.
+- **Engine sound:** quiet and filtered, pitch follows speed smoothly, low at idle. Only the player's engine is clearly audible; AI engines are attenuated by distance or left out. No engine sound in menus.
+- No sound may play continuously at a constant pitch and volume.
+
+#### Mixing and settings
+
+- Options menu: **Master**, **Music** and **Sound effects** volume sliders plus a mute toggle, stored in `localStorage` (wrapped in try/catch).
+- Default mix: music clearly audible but below the sound effects. Music ducks a little during the countdown so the beeps stand out.
+- `M` toggles music on and off during a race.
+
+#### M10 tests
+
+- Sequencer timing is pure logic and tested: note start times for a pattern at a given tempo, loop point handling, and the final-lap tempo change.
+- Song data validation: every pattern fits its time signature, all notes are in a valid range, every song has a loop point.
+- Volume settings are saved and restored correctly.
+
+**Done when:** all gates and tests pass, every screen and track has its music, the annoying sound is gone (and the cause is documented), the volume settings work, and no audio errors appear in the console during a full GP.
+
+### M11: New track layouts and start/finish gantries
+
+Rebuild all three tracks with the layouts from §4.4 so each one is clearly different, and add the themed start/finish gantries.
+
+- Extend `TrackDef` for: banking per control point, bridges (the track crossing itself at a different height), tunnels, alternative routes (split and rejoin), hazards (static and moving), and the start/finish gantry.
+- Rebuild Meadow Loop (figure-8 with bridge), Dune Canyon (canyon, split route, tunnel, jumps) and Neon Skyway (spiral, gap jump, moving barriers).
+- Hazards: hay bales (static, slow you on contact), tumbleweeds (roll across the road on a path, spin-out like Oil Slick but 0.5 s), moving barriers or laser gates (timed open/close, spin-out on contact). Hazard timing comes from the seeded RNG or fixed patterns, so tests are deterministic.
+- AI route choice at splits (§4.6), and AI that avoids hazards (hazards are visible to the AI via the track data, not via rendering).
+- Start/finish gantry per track as in §4.4, built in `TrackBuilder.ts` / `render/` from the track data.
+- Track select cards and the minimap show the new layouts.
+- Everything from M9 must still hold on the new layouts.
+
+#### M11 tests
+
+- The three layouts differ: compare the minimap outlines (e.g. normalized shape descriptors) and require that no two are similar above a set threshold, and that lap lengths differ by at least 15%.
+- Minimum corner radius per track is above the drivable limit from `config.ts`.
+- Lap counting and positions are correct when racing over the bridge, through the spiral, and through both alternative routes.
+- An AI-only race on each track finishes with all 8 karts within the lap-time range from §4.4, with no kart stuck.
+- The gantry sits at checkpoint 0, perpendicular to the track (within 2°), and its posts are outside the road width.
+
+**Done when:** all gates and tests pass, a full GP and Single Race work on the new layouts, the gantries appear on all three tracks, and the M9 containment tests still pass on the new layouts.
+
+### M12: Scenery, sky, trackside banners and rename to "Wacky Karts"
+
+The surroundings look empty. Make every track feel like a real place, add banners advertising the game, and rename the game.
+
+#### Rename the game to "Wacky Karts"
+
+- Rename everywhere: title screen, HTML `<title>`, README, `package.json` name, the Helm chart (`deploy/helm/wacky-karts`), image name (`wacky-karts`), Kubernetes labels, OCI labels, `NOTES.txt` and this plan's paths in §3 and §5.
+- Keep the game title in **one place** (`GAME_TITLE` in `config.ts`) and use it everywhere in the UI and on banners.
+- Design a simple **logo** in code (canvas or SVG): "WACKY KARTS" in a bold, slightly wobbly font style with a checkered flag. It's used on the title screen, banners and the start gantry.
+- All gates, including `helm lint` and `kubeconform`, must still pass after the rename.
+
+#### Sky and lighting
+
+- A sky with a colour gradient per track, a **visible sun** (a glowing disc with a soft halo) placed exactly where the directional light comes from, so shadows match the sun.
+- **Clouds:** low-poly cloud clusters at different heights and sizes, drifting slowly across the sky. Meadow Loop: fluffy white clouds; Dune Canyon: a few thin streaks in a hazy warm sky; Neon Skyway: night sky with a **moon and stars** instead of the sun, and dark clouds lit from below by the city.
+- **Distant layers** for depth: hills and mountains on Meadow Loop, mesas and rock towers on Dune Canyon, a city skyline with lit windows on Neon Skyway.
+
+#### Scenery per track
+
+| Track       | Scenery                                                                                                                                                                                                          |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Meadow Loop | Several tree types (pines, round leafy trees, birches), bushes, flowers and grass tufts, a small farm with a barn and a windmill, a pond, fences along the road, a grandstand with a cheering crowd at the start |
+| Dune Canyon | Cacti, dead trees, tumbleweed piles, rock arches and boulders, an old mine entrance with rails, a water tower, desert birds circling overhead                                                                    |
+| Neon Skyway | Floating platforms, skyscrapers with lit windows, searchlights sweeping the sky, flying cars passing in the distance, holographic signs                                                                          |
+
+- Trees sway slightly in the wind, the windmill turns, the crowd waves. Small animations make the world feel alive.
+- Use **instancing** for repeated objects (trees, grass, rocks, crowd) and vary their size, rotation and colour so they don't look copy-pasted.
+- All scenery stays **outside the boundary** from M9, or has its own collision.
+- Keep the 60 fps target from §4.9: limit density in `config.ts`, and thin out far-away scenery.
+
+#### Trackside banners and billboards
+
+Banners advertising the game and fictional, original sponsors, like the sponsor boards in real racing:
+
+- **The game itself:** the "WACKY KARTS" logo, and slogans such as "Drift it like you mean it!" or "Grab the Nitro!"
+- **Fictional sponsors**, tied to the game world: "Nitro Can Energy" (the item), "Pepper's Pit Stop", "Rusty's Repairs", "Zed's Galactic Tyres", "Volt Batteries", "Mika's Ice Cream".
+- **No real brands or company logos**, and nothing from Nintendo, Warner Bros. or other games (§1, rule 1).
+- Placement: along the main straights, on the start/finish gantry, on the sides of the Meadow Loop bridge, on the canyon walls, and as giant billboards on Neon Skyway's skyscrapers.
+- Style per track: painted wooden boards and cloth banners on Meadow Loop, faded painted signs on rock walls in Dune Canyon, **animated neon billboards** (scrolling text, blinking lights) on Neon Skyway.
+- Banners are canvas textures generated in code until M14, built from a list of banner texts in `config.ts`, so new ones are easy to add.
+
+#### M12 tests
+
+- No scenery object, banner or decoration is inside the boundary without collision (checked at 100 sample points per track).
+- The sun's position in the sky matches the directional light's direction (within 2°).
+- `GAME_TITLE` is used everywhere: no "Turbo Karts" string remains anywhere in the repo (except the git history and `docs/DECISIONS.md`).
+
+**Done when:** all gates and tests pass (including `helm lint` and `kubeconform` for the renamed chart), every track has its sky, sun or moon, clouds, distant layers, scenery and banners, the game is called "Wacky Karts" everywhere, and the game still runs at the performance target.
+
+### M13: Characters and karts
+
+Every racer gets a **distinct character** and a **choice of kart**, with a select screen and stats that change how the kart drives. Characters and designs must be original (§1, rule 1).
+
+#### Characters (8, one per racer)
+
+| Name               | Character                                       | Weight class | Silhouette ideas                         |
+| ------------------ | ----------------------------------------------- | ------------ | ---------------------------------------- |
+| **Volt**           | Small robot with an antenna and a glowing visor | Light        | Boxy head, antenna with a blinking light |
+| **Pepper**         | Fox in racing goggles                           | Light        | Pointed ears, bushy tail behind the seat |
+| **Mika**           | Penguin with a striped scarf                    | Light        | Round body, scarf flapping in the wind   |
+| **Juniper**        | Mechanic with a tool belt and a bandana         | Medium       | Bandana, big wrench on the back          |
+| **Zed**            | Alien with three eyes                           | Medium       | Tall oval head, three eyes that blink    |
+| **Bolt**           | Racing dog with a helmet and flag               | Medium       | Floppy ears out of the helmet            |
+| **Rusty**          | Old steam robot                                 | Heavy        | Wide body, chimney that puffs smoke      |
+| **Player default** | Customisable racer with a helmet                | Medium       | Helmet in the player's chosen colour     |
+
+- Each character is built from primitives (until M14), with a **clearly different silhouette**: recognisable on the minimap colour, from behind in the chase camera, and in the select screen.
+- Each has a main colour (used for its minimap dot and HUD) and a short name label above the kart for nearby AI karts.
+- **Animations:** leans into turns, looks back when `Q` is held, bounces on landing, flails when spun out or falling, and celebrates at the finish (cheering when 1st–3rd, disappointed otherwise).
+
+#### Karts (4 body types)
+
+| Kart        | Speed | Acceleration | Handling | Weight | Look                          |
+| ----------- | ----- | ------------ | -------- | ------ | ----------------------------- |
+| **Classic** | 3     | 3            | 3        | 3      | Standard open kart            |
+| **Dart**    | 2     | 5            | 4        | 1      | Small, light, low             |
+| **Bruiser** | 5     | 1            | 2        | 5      | Wide and heavy with big tyres |
+| **Drifter** | 3     | 3            | 5        | 2      | Long and low with a rear wing |
+
+- The final stats are the kart's stats plus a small modifier from the character's weight class (light = +acceleration, −weight; heavy = +speed, +weight).
+- Stats map to physics values in `config.ts`: speed → max speed (±8%), acceleration → acceleration curve, handling → turn rate and drift charge rate, weight → who gets pushed further in kart-vs-kart collisions and how much items slow you.
+- **Balance:** no combination may be strictly best. Each kart has a weakness, and the spread between the fastest and slowest combination on a lap must stay within about 5%.
+- Karts get the character's colour scheme, and every kart type is visually distinct from behind.
+
+#### Select screen
+
+- After choosing the difficulty: pick a character (8 in a grid), then a kart (4 options).
+- A **3D turntable preview** of the selected character in the selected kart, plus stat bars that update live as you change the selection.
+- Keyboard only: arrows to move, `Enter` to confirm, `Esc` to go back. The last choice is remembered in `localStorage`.
+- In a GP, the choice stays for all three races.
+
+#### AI
+
+- The 7 AI racers are the other characters. Each has a preferred kart that suits it, so the field is mixed every race.
+- AI uses the same stats as the player. No hidden bonuses beyond the documented rubber-banding (§4.6).
+
+#### Code structure
+
+- Character and kart **stats and data** live in `src/kart/roster.ts` and `config.ts` (game logic).
+- **Models and animations** live in `src/render/characters/` and `src/render/karts/` (§4.9 layering rule). The physics never depends on the model.
+
+#### M13 tests
+
+- Stats are combined correctly for every character + kart combination (32 combinations).
+- Balance: in a simulated time trial on each track, the lap-time spread between the best and worst combination stays within the limit.
+- Weight affects kart-vs-kart collisions as specified (heavier kart moves less).
+- Selection is saved and restored, and a GP keeps the same selection for all races.
+
+**Done when:** all gates and tests pass, the select screen works with keyboard only, all 8 characters and 4 karts are visually distinct in the race and the preview, the stats noticeably change how each kart drives, and a full GP with a mixed field runs without console errors.
+
+### M14: Graphics upgrade
+
+Goal: a rich, textured look in the spirit of Tux Racer and newer kart racers, replacing the flat low-poly graphics. Game logic stays unchanged.
+
+#### Assets (committed to the repo under `public/assets/`, nothing loaded at runtime from the internet)
+
+- Only **CC0** assets are allowed. Sources: Kenney (e.g. the Racing Kit) for karts and track props, ambientCG and Poly Haven for PBR textures and HDRIs.
+- **You cannot download files yourself** (`curl` is blocked). Write `docs/ASSETS-TODO.md` listing every file you need: source page, asset name, resolution and the target path in the repo. The human downloads them and puts them in place. Until then, keep the procedural graphics as fallbacks so the game still runs.
+- Record every asset in `ASSETS.md`: file, source URL, author, licence (CC0).
+- Budget: total assets under 60 MB. Textures at most 2K, compressed to **KTX2** (Basis) with `toktx` or `gltf-transform` if available. Models as **glTF/GLB**, Draco- or meshopt-compressed.
+
+#### Rendering
+
+- `MeshStandardMaterial` (PBR) with albedo, normal and roughness maps for road, curbs, grass, sand, rock and snow
+- HDRI environment map (`PMREMGenerator`) for lighting and reflections, plus a matching sky
+- Terrain around each track from a generated heightmap, with texture blending (splat map) between road edge, grass, sand and rock
+- Sun light with soft shadow maps for all karts and big props (cascaded or a tight shadow frustum that follows the player)
+- Exponential fog matching each track's theme
+- Particle systems (instanced): dust behind karts off-road, drift sparks in the boost colours, boost exhaust flames, ambient sand or snow in the air
+- Post-processing with `EffectComposer`: ACES filmic tone mapping, bloom (needed for Neon Skyway), SSAO, light motion blur or radial blur during a boost, FXAA or SMAA
+- Character and kart models from glTF for all 8 characters and 4 karts from M13 (e.g. Kenney character and vehicle kits), keeping each character's silhouette, colours and animations; wheel rotation and steering animation; per-racer colours via material tint
+- Upgraded start/finish gantries in the same themes as M11, and the M12 scenery, sky, clouds and banners upgraded to textured models and materials (banner texts stay data in `config.ts`)
+
+#### Per track
+
+| Track       | Look                                                                                                                 |
+| ----------- | -------------------------------------------------------------------------------------------------------------------- |
+| Meadow Loop | Asphalt with painted curbs, lush grass, trees, hills in the distance, a stone or wooden bridge, a bright midday HDRI |
+| Dune Canyon | Sandy road, layered rock walls, a rock tunnel, heat haze (subtle distortion pass), late-afternoon warm HDRI          |
+| Neon Skyway | Dark glossy road with emissive edge strips, city skyline, strong bloom, a night HDRI                                 |
+
+#### Performance
+
+- Graphics settings in the menu: **Low / Medium / High**. Low = no post-processing, no SSAO, small shadow maps, half the particles. Store the choice in `localStorage`.
+- Targets: 60 fps on **High** with a mid-range dedicated GPU at 1080p, and 60 fps on **Low** with an integrated GPU.
+- Use instancing for trees, rocks and particles, and level of detail (`LOD`) for props far from the camera.
+- Show an FPS counter with `F3` for testing.
+
+**Done when:** every gate passes, `ASSETS.md` lists every committed asset with a CC0 licence, all three tracks use the new graphics, the Low/Medium/High settings work, no console errors appear during a full GP, the procedural fallback still works when the asset files are missing, and the M9 debug overlay still lines up with the new graphics.
+
 ---
 
 ## 8. Working rules for the agent
@@ -371,3 +670,9 @@ Performance pass (60 fps target, instancing), tuning (AI difficulty, item balanc
 - [x] M6 Tracks, menus, Grand Prix
 - [x] M7 Container and Helm
 - [x] M8 Polish
+- [x] M9 Track containment fixes and debug view
+- [ ] M10 8-bit music and sound fix
+- [ ] M11 New track layouts and start/finish gantries
+- [ ] M12 Scenery, sky, banners and rename to Wacky Karts
+- [ ] M13 Characters and karts
+- [ ] M14 Graphics upgrade
