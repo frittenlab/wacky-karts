@@ -671,7 +671,7 @@ Goal: a rich, textured look in the spirit of Tux Racer and newer kart racers, re
 - [x] M7 Container and Helm
 - [x] M8 Polish
 - [x] M9 Track containment fixes and debug view
-- [ ] M10 8-bit music and sound fix
+- [x] M10 8-bit music and sound fix
 - [ ] M11 New track layouts and start/finish gantries
 - [ ] M12 Scenery, sky, banners and rename to Wacky Karts
 - [ ] M13 Characters and karts

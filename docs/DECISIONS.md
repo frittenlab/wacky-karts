@@ -2,6 +2,62 @@
 
 Format: one line of context, one line of decision.
 
+## M10 - 8-bit music and sound fix
+
+- **Context:** The M10 spec requires every continuous or repeating sound
+  in the game to be listed before fixing the play-testing annoyance.
+  Audit of the pre-M10 build:
+  1. **Engine loop (the annoying one):** `Sfx.unlock()` starts a saw plus
+     a detuned square oscillator and they run until the page unloads.
+     At standstill both sit at a constant 55 Hz / 82.5 Hz through a
+     lowpass - and the drone plays in menus too: `Game.update` calls
+     `setEngine(0, false)` under a "menus silence the engine loop"
+     comment, but speedRatio 0 still leaves `engineGain * 0.35` of
+     volume. A constant low tone from the first keypress onwards.
+  2. **Drift screech:** a 1 s white-noise buffer looped through a
+     2.4 kHz bandpass - constant pitch the whole time, only the volume
+     follows the drift level.
+  3. Everything else (countdown beeps, item/use/hit/lap/finish blips,
+     boost whoosh, fall/respawn, menu ticks) is a one-shot envelope.
+     **Decision:** the engine becomes a chiptune putter - a 25% duty pulse
+     through a lowpass, pitch mapped to speed, plus tremolo and vibrato LFOs
+     so pitch and volume are never both constant - and it is hard-off in
+     menus (`setEngineActive(false)` instead of `setEngine(0, ...)`). The
+     drift noise gets a tremolo. AI engines stay out entirely (spec allows
+     it; only the player's engine is clearly audible).
+
+- **Context:** M10 needs a chiptune music engine plus volume settings,
+  and unit tests for sequencer timing, song data and settings
+  persistence - but vitest runs in a node environment with no
+  AudioContext. **Decision:** all music math is pure data functions in
+  `src/audio/sequencer.ts` (playback-beat -> song-beat loop mapping,
+  note-window extraction, tempo re-anchoring) and the songs are plain
+  data; `music.ts` only schedules WebAudio nodes from those results.
+  Volume settings live in `src/audio/settings.ts` with an injected
+  Storage so the round-trip is testable. Both music and SFX route
+  through one shared `AudioSystem` (`src/audio/system.ts`) that owns
+  the single AudioContext and the master/music/sfx gain buses the
+  options screen drives.
+- **Context:** The final lap must play the same song ~10% faster, but
+  the lookahead scheduler has already scheduled notes on the audio
+  clock when the FINAL LAP banner appears. **Decision:**
+  `reanchoredSongStart()` keeps every scheduled note's time fixed and
+  re-anchors the song clock at the scheduler cursor, so later beats
+  continue at the new seconds-per-beat with no jump or gap
+  (`sequencer.test.ts` proves the boundary continuity).
+- **Context:** Retrying a race re-enters the same track song, but
+  `Music.playSong` is idempotent by song id (needed so the per-tick
+  state->song selection does not restart songs). **Decision:**
+  `beginRace` stops the music with a near-zero fade first, so a retry
+  restarts the track song from the top and resets any final-lap tempo.
+- **Context:** The options screen was initially built on the
+  `screen-setup` class to reuse the setup rows CSS - which broke four
+  e2e smoke tests that locate the setup screen via `.screen-setup`
+  (Playwright strict mode: two matches). **Decision:** the options
+  screen gets its own `screen-options` root class; the shared look
+  comes from the inner `setup-panel`/`setup-row` classes, which carry
+  no locator role.
+
 ## M9 - Track containment fixes and debug view
 
 - **Context:** M9 requires the root cause of "karts leave the track /

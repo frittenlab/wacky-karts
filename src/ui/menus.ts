@@ -59,9 +59,9 @@ export class TitleScreen {
   }
 }
 
-/** Main menu: Single Race / Grand Prix / Controls. */
+/** Main menu: Single Race / Grand Prix / Controls / Options. */
 export class MainMenu {
-  private static readonly ITEMS = ['Single Race', 'Grand Prix', 'Controls'] as const;
+  private static readonly ITEMS = ['Single Race', 'Grand Prix', 'Controls', 'Options'] as const;
   private readonly root: HTMLElement;
   private readonly rows: readonly HTMLElement[];
   private index = 0;
@@ -382,6 +382,7 @@ export class ControlsScreen {
       ['SHIFT', 'drift / hop (hold while turning)'],
       ['E / X', 'use item'],
       ['Q', 'look back'],
+      ['M', 'toggle music'],
       ['ESC / P', 'pause'],
     ];
     this.root.innerHTML = `
@@ -411,5 +412,125 @@ export class ControlsScreen {
 
   dispose(): void {
     this.root.remove();
+  }
+}
+
+/** Structural view of audio/settings' AudioSettings, kept local so ui/
+ * does not import from audio/ (Game passes the data across the layers). */
+export interface AudioSettingsView {
+  master: number;
+  music: number;
+  sfx: number;
+  muted: boolean;
+}
+
+/**
+ * Audio options (PLAN.md §4.8, M10): master / music / SFX volume sliders
+ * and a mute toggle. Pure DOM cursor state like SetupScreen; input
+ * handling and persistence live in core/Game, which reads `settings`
+ * after every change and applies + saves them.
+ */
+export class OptionsScreen {
+  /** Volume step per left/right press. */
+  private static readonly STEP = 0.1;
+
+  private readonly root: HTMLElement;
+  private readonly rows: HTMLElement[] = [];
+  private readonly valueEls: HTMLElement[] = [];
+  private readonly labels: readonly (keyof AudioSettingsView)[] = [
+    'master',
+    'music',
+    'sfx',
+    'muted',
+  ];
+  private cursor = 0;
+  private view: AudioSettingsView = { master: 0.8, music: 0.7, sfx: 0.9, muted: false };
+
+  constructor(container: HTMLElement) {
+    this.root = document.createElement('div');
+    // Own screen class: e2e tests locate the setup screen by
+    // `.screen-setup`, so the options screen must not shadow it.
+    this.root.className = 'screen screen-options hidden';
+    this.root.innerHTML = `
+      <div class="menu-title">OPTIONS</div>
+      <div class="setup-panel">
+        <div class="setup-rows"></div>
+      </div>
+      <div class="screen-hint">↑↓ select &nbsp;·&nbsp; ←→ change &nbsp;·&nbsp; ESC back</div>
+    `;
+    container.appendChild(this.root);
+    const rowsEl = require(this.root, '.setup-rows');
+    for (const label of ['Master volume', 'Music volume', 'SFX volume', 'Mute']) {
+      const row = document.createElement('div');
+      row.className = 'setup-row';
+      const labelEl = document.createElement('span');
+      labelEl.className = 'setup-label';
+      labelEl.textContent = label;
+      const valueEl = document.createElement('span');
+      valueEl.className = 'setup-value';
+      row.append(labelEl, valueEl);
+      rowsEl.appendChild(row);
+      this.rows.push(row);
+      this.valueEls.push(valueEl);
+    }
+  }
+
+  /** Current values (the Game applies and persists these). */
+  get settings(): AudioSettingsView {
+    return { ...this.view };
+  }
+
+  show(settings: AudioSettingsView): void {
+    this.view = { ...settings };
+    this.cursor = 0;
+    this.root.classList.remove('hidden');
+    this.refresh();
+  }
+
+  hide(): void {
+    this.root.classList.add('hidden');
+  }
+
+  move(delta: number): void {
+    const n = this.rows.length;
+    this.cursor = (this.cursor + delta + n) % n;
+    this.highlight();
+  }
+
+  /** Adjust the selected row: volumes step, the mute row toggles. */
+  adjust(delta: number): void {
+    const key = this.labels[this.cursor]!;
+    if (key === 'muted') {
+      if (delta !== 0) this.view.muted = !this.view.muted;
+    } else {
+      const clamped = Math.min(1, Math.max(0, this.view[key] + delta * OptionsScreen.STEP));
+      this.view[key] = Math.round(clamped * 10) / 10;
+    }
+    this.refresh();
+  }
+
+  /** Confirm on the mute row toggles it (like SetupScreen value rows). */
+  confirm(): boolean {
+    if (this.labels[this.cursor] !== 'muted') return false;
+    this.view.muted = !this.view.muted;
+    this.refresh();
+    return true;
+  }
+
+  dispose(): void {
+    this.root.remove();
+  }
+
+  private refresh(): void {
+    for (const [i, key] of this.labels.entries()) {
+      const el = this.valueEls[i]!;
+      el.textContent =
+        key === 'muted' ? (this.view.muted ? 'On' : 'Off') : `${Math.round(this.view[key] * 100)}%`;
+    }
+    this.highlight();
+  }
+
+  private highlight(): void {
+    this.rows.forEach((row, i) => row.classList.toggle('selected', i === this.cursor));
   }
 }

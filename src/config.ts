@@ -439,14 +439,38 @@ export const CONFIG = {
   },
 
   audio: {
-    /** Master output gain (0..1). */
-    masterGain: 0.5,
-    /** Engine loop: base pitch (Hz) and pitch range with speed. */
-    engineBaseHz: 55,
-    engineRangeHz: 130,
-    engineGain: 0.08,
+    /** Default volume settings for the options menu, persisted (M10). */
+    defaultMasterVolume: 0.8,
+    defaultMusicVolume: 0.7,
+    defaultSfxVolume: 0.9,
+    /** Engine putter: base pitch (Hz) and pitch range with speed (M10). */
+    engineBaseHz: 34,
+    engineRangeHz: 95,
+    engineGain: 0.05,
+    /** Tremolo/vibrato LFO rates keep the tone from ever sitting still. */
+    engineTremoloHzBase: 9,
+    engineTremoloHzRange: 26,
     /** Countdown beep frequency (Hz); the GO beep is one octave up. */
     beepHz: 440,
     goBeepHz: 880,
+    music: {
+      /** Overall music level; music sits below the SFX in the mix (§4.8). */
+      gain: 0.42,
+      /** Fade time when switching or stopping songs (s). */
+      fadeSec: 0.6,
+      /** How far ahead notes are scheduled on the audio clock (s). */
+      lookaheadSec: 0.35,
+      /** Countdown ducking (§4.8: beeps must stand out). */
+      duckLevel: 0.4,
+      duckFadeSec: 0.25,
+      /** Final-lap playback speed multiplier (§4.8). */
+      finalLapTempo: 1.1,
+      /** Per-note envelope and vibrato. */
+      attackSec: 0.005,
+      releaseSec: 0.05,
+      decaySec: 0.18,
+      sustainLevel: 0.65,
+      vibratoHz: 5.5,
+    },
   },
 } as const;

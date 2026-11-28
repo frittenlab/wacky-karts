@@ -13,11 +13,15 @@ import { Rng } from './rng';
 import { Race } from '../race/Race';
 import { GrandPrix } from '../race/GrandPrix';
 import { loadBestLaps, saveBestLap } from './bestLaps';
+import { AudioSystem } from '../audio/system';
+import { Music } from '../audio/music';
 import { Sfx } from '../audio/sfx';
+import { loadAudioSettings, saveAudioSettings, type AudioSettings } from '../audio/settings';
+import { podiumFanfare, resultsCalm, resultsHappy, songForTrack, titleTheme } from '../audio/songs';
 import { Hud } from '../ui/hud';
 import { ResultsScreen } from '../ui/results';
 import { PauseOverlay } from '../ui/pause';
-import { ControlsScreen, MainMenu, SetupScreen, TitleScreen } from '../ui/menus';
+import { ControlsScreen, MainMenu, OptionsScreen, SetupScreen, TitleScreen } from '../ui/menus';
 import { GpScreens } from '../ui/gpScreens';
 import { CONFIG } from '../config';
 
@@ -36,6 +40,7 @@ export type GameState =
   | 'menu'
   | 'setup'
   | 'controls'
+  | 'options'
   | 'countdown'
   | 'racing'
   | 'paused'
@@ -65,7 +70,14 @@ export class Game {
   private readonly setupScreen: SetupScreen;
   private readonly controlsScreen: ControlsScreen;
   private readonly gpScreens: GpScreens;
-  private readonly sfx = new Sfx();
+  private readonly audio: AudioSystem;
+  private readonly sfx: Sfx;
+  private readonly music: Music;
+  private readonly optionsScreen: OptionsScreen;
+  /** Live volume settings; mutated by the options screen. */
+  private audioSettings: AudioSettings;
+  /** Player's finishing position of the last race (picks the jingle). */
+  private lastPlayerPosition = 1;
 
   /** Player first, then the AI roster; ids are stable across races. */
   private readonly karts: readonly Kart[];
@@ -114,6 +126,11 @@ export class Game {
   constructor(container: HTMLElement) {
     this.view = new RaceView(container);
 
+    this.audioSettings = loadAudioSettings();
+    this.audio = new AudioSystem(this.audioSettings);
+    this.sfx = new Sfx(this.audio);
+    this.music = new Music(this.audio);
+
     this.karts = [
       new Kart({ id: 0, name: CONFIG.player.name }),
       ...CONFIG.ai.roster.map((r, i) => new Kart({ id: i + 1, name: r.name })),
@@ -126,6 +143,7 @@ export class Game {
     this.mainMenu = new MainMenu(container);
     this.setupScreen = new SetupScreen(container, TRACKS);
     this.controlsScreen = new ControlsScreen(container);
+    this.optionsScreen = new OptionsScreen(container);
     this.gpScreens = new GpScreens(container);
 
     this.hud.show(false);
@@ -148,7 +166,8 @@ export class Game {
       this.state !== 'title' &&
       this.state !== 'menu' &&
       this.state !== 'setup' &&
-      this.state !== 'controls'
+      this.state !== 'controls' &&
+      this.state !== 'options'
     );
   }
 
@@ -309,6 +328,18 @@ export class Game {
 
   /** Fixed-timestep simulation tick. */
   update(dt: number): void {
+    // Music: lookahead scheduler pass plus situation -> song selection.
+    this.music.update();
+    this.updateMusic();
+
+    // M toggles music during a race (§4.8).
+    if (
+      (this.state === 'countdown' || this.state === 'racing' || this.state === 'paused') &&
+      this.input.justPressed('toggleMusic')
+    ) {
+      this.music.toggleMuted();
+    }
+
     switch (this.state) {
       case 'title': {
         if (this.input.justPressed('confirm')) {
@@ -341,6 +372,11 @@ export class Game {
               this.controlsScreen.show();
               this.setState('controls');
               break;
+            case 3:
+              this.mainMenu.hide();
+              this.optionsScreen.show(this.audioSettings);
+              this.setState('options');
+              break;
           }
         }
         break;
@@ -369,6 +405,23 @@ export class Game {
       case 'controls': {
         if (this.input.justPressed('back') || this.input.justPressed('confirm')) {
           this.controlsScreen.hide();
+          this.mainMenu.show();
+          this.setState('menu');
+        }
+        break;
+      }
+      case 'options': {
+        if (this.input.justPressed('menuUp')) this.navigate(-1);
+        if (this.input.justPressed('menuDown')) this.navigate(1);
+        if (this.input.justPressed('menuLeft')) this.adjust(-1);
+        if (this.input.justPressed('menuRight')) this.adjust(1);
+        if (this.input.justPressed('confirm') && this.optionsScreen.confirm()) {
+          this.sfx.menuConfirm();
+          this.applyAudioSettings(this.optionsScreen.settings);
+        }
+        if (this.input.justPressed('back')) {
+          this.sfx.menuConfirm();
+          this.optionsScreen.hide();
           this.mainMenu.show();
           this.setState('menu');
         }
@@ -449,9 +502,11 @@ export class Game {
     }
 
     if (!this.raceLoaded) {
-      // Menus silence the engine loop.
-      this.sfx.setEngine(0, false);
+      // Menus hard-stop the engine putter, drift screech and wrong-way
+      // warning (M10 audit: the old `setEngine(0, false)` still droned).
+      this.sfx.setEngineActive(false);
       this.sfx.setDrift(false, 0);
+      this.sfx.setWrongWay(false);
     }
     this.input.endTick();
   }
@@ -481,6 +536,7 @@ export class Game {
     this.mainMenu.dispose();
     this.setupScreen.dispose();
     this.controlsScreen.dispose();
+    this.optionsScreen.dispose();
     this.gpScreens.dispose();
     this.view.dispose();
   }
@@ -530,6 +586,9 @@ export class Game {
 
     this.prevSpinning = false;
     this.prevLap = 0;
+    // Stop the previous race's music so the track song (and its tempo)
+    // restarts fresh even when retrying the same track.
+    this.music.stop(0.05);
     this.results.hide();
     this.gpScreens.hide();
     this.hud.setTrackPath(this.spline.samples.map((s) => s.pos));
@@ -611,6 +670,7 @@ export class Game {
   private finishGpRace(): void {
     const gp = this.gp!;
     const finishOrder = this.race!.standings(this.karts).map((row) => row.kart.id);
+    this.lastPlayerPosition = finishOrder.indexOf(this.player.id) + 1;
     const newRecord = this.recordBestLap();
     gp.recordRace(finishOrder);
 
@@ -630,7 +690,6 @@ export class Game {
       this.hud.show(false);
       this.gpScreens.showPodium(rows);
       this.setState('podium');
-      this.sfx.finish();
     } else {
       this.hud.show(false);
       this.gpScreens.showStandings(rows, gp.raceIndex, gp.totalRaces);
@@ -646,6 +705,7 @@ export class Game {
 
     const state = this.race!.stateOf(this.player);
     const standing = this.race!.standings(this.karts).find((row) => row.kart === this.player)!;
+    this.lastPlayerPosition = standing.position;
     this.results.show({
       position: standing.position,
       totalKarts: this.karts.length,
@@ -655,7 +715,6 @@ export class Game {
       newRecord,
     });
     this.setState('results');
-    this.sfx.finish();
     console.info('[game] state -> results');
   }
 
@@ -706,12 +765,45 @@ export class Game {
 
   // --- Audio ------------------------------------------------------------------
 
+  /** Applies the situation's song (idempotent; see Music.playSong). */
+  private updateMusic(): void {
+    switch (this.state) {
+      case 'countdown':
+      case 'racing':
+      case 'paused':
+        this.music.playSong(songForTrack(this.trackDef!.id));
+        // Countdown ducking: the beeps must stand out (§4.8).
+        this.music.setDucked(this.state === 'countdown');
+        break;
+      case 'results':
+      case 'gpStandings':
+        // Happy jingle for a top-3 finish, a calm tail otherwise (§4.8).
+        this.music.playSong(this.lastPlayerPosition <= 3 ? resultsHappy : resultsCalm);
+        break;
+      case 'podium':
+        this.music.playSong(podiumFanfare);
+        break;
+      default:
+        this.music.playSong(titleTheme);
+        break;
+    }
+  }
+
+  /** Applies and persists the options screen's volume settings. */
+  private applyAudioSettings(settings: AudioSettings): void {
+    this.audioSettings = { ...settings };
+    this.audio.applySettings(this.audioSettings);
+    saveAudioSettings(this.audioSettings);
+  }
+
   private playRaceSounds(prevRolling: boolean): void {
     const race = this.race!;
     const player = this.player;
     this.sfx.countdownBeep(race.countdownDisplay());
+    this.sfx.setEngineActive(true);
     this.sfx.setEngine(Math.abs(player.speed) / CONFIG.kart.maxSpeed, player.boosting);
     this.sfx.setDrift(player.drifting, player.driftLevel);
+    this.sfx.setWrongWay(race.wrongWay(race.stateOf(player)));
 
     if (player.justBoosted) this.sfx.boost();
     if (player.justFell) this.sfx.fall();
@@ -728,6 +820,9 @@ export class Game {
       if (this.prevLap > 0) this.sfx.lap(tracker.onFinalLap);
       this.prevLap = tracker.currentLap;
     }
+    // Final lap: the same song plays ~10% faster until the race ends
+    // (§4.8); the next song switch resets the tempo.
+    this.music.setTempoMultiplier(tracker.onFinalLap ? CONFIG.audio.music.finalLapTempo : 1);
   }
 
   // --- Helpers ----------------------------------------------------------------
@@ -747,12 +842,20 @@ export class Game {
       case 'results':
         this.results.move(delta);
         break;
+      case 'options':
+        this.optionsScreen.move(delta);
+        break;
     }
   }
 
   private adjust(delta: number): void {
     this.sfx.menuTick();
-    this.setupScreen.adjust(delta);
+    if (this.state === 'options') {
+      this.optionsScreen.adjust(delta);
+      this.applyAudioSettings(this.optionsScreen.settings);
+    } else {
+      this.setupScreen.adjust(delta);
+    }
   }
 
   private isPaused(): boolean {
@@ -804,7 +907,7 @@ export class Game {
     }
     this.input.clear();
     this.pause.setVisible(paused);
-    this.sfx.setSuspended(paused);
+    this.audio.setSuspended(paused);
     console.info(`[game] ${paused ? 'paused' : 'resumed'}`);
   }
 

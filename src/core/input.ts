@@ -19,7 +19,8 @@ export type Action =
   | 'menuLeft'
   | 'menuRight'
   | 'confirm'
-  | 'back';
+  | 'back'
+  | 'toggleMusic';
 
 export const ALL_ACTIONS: readonly Action[] = [
   'accelerate',
@@ -36,6 +37,7 @@ export const ALL_ACTIONS: readonly Action[] = [
   'menuRight',
   'confirm',
   'back',
+  'toggleMusic',
 ];
 
 /** event.code -> actions. Primary and alt keys per PLAN.md §4.1. */
@@ -57,6 +59,7 @@ const KEY_MAP: Readonly<Record<string, readonly Action[]>> = {
   Escape: ['pause', 'back'],
   KeyP: ['pause', 'back'],
   Enter: ['confirm'],
+  KeyM: ['toggleMusic'],
 };
 
 /** Keys whose default browser behaviour must be suppressed (page scroll etc). */
