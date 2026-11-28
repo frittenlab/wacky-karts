@@ -31,7 +31,7 @@ or OpenShift with a Helm chart.
 ### Hard rules
 
 1. **No Nintendo IP.** Do not use any Mario names, characters, item names, logos, art, sounds, music or track names. **Track layouts may be inspired by** well-known kart racing tracks and reuse their typical elements (figure-8 with a bridge, canyon with a split route, a long technical sky track with a spiral), but must not be a 1:1 recreation of a specific named course. Visual design, names and theming stay original.
-2. **No external asset downloads at runtime.** Up to M13, generate every asset in code (procedural geometry, canvas textures, WebAudio synth sounds). From M14 on, CC0-licensed asset files may be committed to the repo (see M14). The app has to work in an air-gapped cluster either way.
+2. **No external asset downloads at runtime.** Up to M14, generate every asset in code (procedural geometry, canvas textures, WebAudio synth sounds). From M15 on, CC0-licensed asset files may be committed to the repo (see M15). The app has to work in an air-gapped cluster either way.
 3. **No CDN links.** Everything is bundled by Vite.
 4. **Do not access any cluster, kubeconfig or SSH key.** Deployment is validated offline only (`helm lint`, `helm template`, `kubeconform`).
 5. Keep dependencies minimal. Allowed runtime dependency: `three` (including its `examples/jsm` add-ons such as `EffectComposer`, `GLTFLoader` and `KTX2Loader`). Anything else needs a written justification in `docs/DECISIONS.md`.
@@ -222,7 +222,7 @@ The three tracks must have **clearly different layouts**: different shapes on th
 - It uses items with simple rules: Nitro on straights, Oil Slick when a kart is close behind, orbs when a target is in range or ahead.
 - **Rubber-banding:** AI max speed is scaled ±8% based on the distance to the player, so races stay close.
 - Difficulty (set in the menu): Easy / Normal / Hard. It changes the max speed scale, how much the line wobbles and how smart the item use is.
-- AI racers get 7 original names and colors (e.g. "Volt", "Pepper", "Rusty", "Mika", "Bolt", "Juniper", "Zed"). From M13 on, these become full characters with their own look and kart (see M13).
+- AI racers get 7 original names and colors (e.g. "Volt", "Pepper", "Rusty", "Mika", "Bolt", "Juniper", "Zed"). From M14 on, these become full characters with their own look and kart (see M14).
 
 ### 4.7 Modes and flow
 
@@ -248,7 +248,7 @@ Big position display ("3rd"), lap counter "Lap 2/3", race timer, item slot, mini
 
 - **Layering rule:** all rendering code lives in `src/render/` and `src/track/TrackBuilder.ts`. Game logic must not depend on how things look, so a later graphics milestone can swap the graphics without touching `race/`, `kart/` or `items/`.
 - Chase camera behind and above the kart with smooth follow (lerp). The field of view widens slightly during a boost. `Q` shows a rear view.
-- Low-poly look for M1–M13: flat-shaded primitives, one directional light with shadows on the player kart only, fog for depth. M14 replaces this with textured PBR graphics.
+- Low-poly look for M1–M14: flat-shaded primitives, one directional light with shadows on the player kart only, fog for depth. M15 replaces this with textured PBR graphics.
 - Performance target: a steady 60 fps on an integrated GPU at 1080p. Use instanced meshes for repeated decoration.
 
 ### 4.10 Audio
@@ -496,7 +496,51 @@ Rebuild all three tracks with the layouts from §4.4 so each one is clearly diff
 
 **Done when:** all gates and tests pass, a full GP and Single Race work on the new layouts, the gantries appear on all three tracks, and the M9 containment tests still pass on the new layouts.
 
-### M12: Scenery, sky, trackside banners and rename to "Wacky Karts"
+### M12: A faster game, difficulty levels and aggressive AI
+
+The game is a touch too slow, and the AI is too similar across difficulties and too polite in traffic. Make the game about 10% faster, make the three difficulty levels clearly different, and make the AI defend its position.
+
+#### A faster game (~10%)
+
+- Raise the base max speed from 30 to 33 u/s and scale acceleration to match. The player and the AI share the same base speed.
+- Re-check every speed-dependent value: jump-ramp launch thresholds, jump distances (gap jumps must stay clearable), wall and solid collision, the M9 containment rules, and the §4.4 lap-time targets. Retune anything that drifts more than 10%.
+
+#### Difficulty levels
+
+One preset per difficulty, all values in `config.ts`:
+
+|                       | Easy                  | Normal         | Hard                                                            |
+| --------------------- | --------------------- | -------------- | --------------------------------------------------------------- |
+| AI max speed (× base) | 0.88                  | 0.97           | 1.06                                                            |
+| Racing line           | wobbly, wide          | clean          | tight and optimal, takes shortcuts and risky alternative routes |
+| Drifting              | rarely, level 1       | often, level 2 | every corner, always aims for level-3 mini-turbos               |
+| Item use              | random, often wasted  | sensible       | tactical (below)                                                |
+| Aggression            | almost none           | moderate       | high                                                            |
+| Rubber-banding        | only slows leading AI | ±6%            | up to +12% when behind, never slows when leading                |
+
+- Tactical item use on Hard: holds defensive items (Shield Bubble), drops Oil Slicks behind when leading, saves orbs for the leader, and uses Nitro on shortcuts.
+- The gap must be clearly noticeable: a reference autopilot driving the same clean line on each level — no drifts, no items — finishes 1st–2nd on Easy, 3rd–5th on Normal, and never wins on Hard.
+
+#### Aggressive opponents
+
+- **Blocking:** when a kart less than about 12 units behind moves out to overtake, the AI covers the overtaking side. The shift is smooth and speed-limited, so it can be beaten with a feint, and the AI never leaves the road to block.
+- **Squeezing:** side by side, the AI drifts towards the other kart and pushes it towards the edge or the grass.
+- **Ramming:** occasional side bumps through the normal kart-vs-kart collision (§4.2), with a cooldown and a per-difficulty probability. On Hard a ram may push a kart towards open edges (Neon Skyway); on Easy and Normal the AI never rams near open edges.
+- **Fairness:** no blocking or ramming during the countdown and the first 3 s, never against karts that are falling, respawning, spun out or invulnerable, at most one AI actively ramming the same kart at a time, and the AI must not crash itself into walls or hazards while doing any of this.
+- AI karts fight each other too, not only the player.
+- **Personality:** each of the 7 AI racers gets an aggression factor (Rusty and Bolt rough, Mika and Juniper clean), multiplied by the difficulty's aggression. M14 builds on this with the full characters.
+
+#### M12 tests
+
+- Difficulty spread: seeded AI-only races plus the reference autopilot on every track and difficulty. The autopilot's finishing positions follow the targets above, and average AI lap times differ by at least 6% between Easy and Normal and between Normal and Hard.
+- On Hard, the clean-line autopilot wins 0 of 10 seeded races per track, while an autopilot that drifts with mini-turbos and uses Nitro wins at least 1 of 10.
+- Blocking: in a scripted overtake on a straight, Normal and Hard AI covers the overtaking side within 1 s; Easy mostly doesn't.
+- Ramming: ram counts fall within the configured range per difficulty, with no ram during the countdown, the first 3 s, or against falling, respawning or invulnerable karts, and Easy and Normal never ram near open edges.
+- Containment: all M9 and M11 containment and solid tests still pass at the new speed, and `smoke:gp` reports 0 escapes on all three tracks.
+
+**Done when:** all gates and tests pass, the game is noticeably faster, the three difficulty levels are clearly different, and the AI blocks, squeezes and occasionally rams without being unfair.
+
+### M13: Scenery, sky, trackside banners and rename to "Wacky Karts"
 
 The surroundings look empty. Make every track feel like a real place, add banners advertising the game, and rename the game.
 
@@ -535,9 +579,9 @@ Banners advertising the game and fictional, original sponsors, like the sponsor 
 - **No real brands or company logos**, and nothing from Nintendo, Warner Bros. or other games (§1, rule 1).
 - Placement: along the main straights, on the start/finish gantry, on the sides of the Meadow Loop bridge, on the canyon walls, and as giant billboards on Neon Skyway's skyscrapers.
 - Style per track: painted wooden boards and cloth banners on Meadow Loop, faded painted signs on rock walls in Dune Canyon, **animated neon billboards** (scrolling text, blinking lights) on Neon Skyway.
-- Banners are canvas textures generated in code until M14, built from a list of banner texts in `config.ts`, so new ones are easy to add.
+- Banners are canvas textures generated in code until M15, built from a list of banner texts in `config.ts`, so new ones are easy to add.
 
-#### M12 tests
+#### M13 tests
 
 - No scenery object, banner or decoration is inside the boundary without collision (checked at 100 sample points per track).
 - The sun's position in the sky matches the directional light's direction (within 2°).
@@ -545,7 +589,7 @@ Banners advertising the game and fictional, original sponsors, like the sponsor 
 
 **Done when:** all gates and tests pass (including `helm lint` and `kubeconform` for the renamed chart), every track has its sky, sun or moon, clouds, distant layers, scenery and banners, the game is called "Wacky Karts" everywhere, and the game still runs at the performance target.
 
-### M13: Characters and karts
+### M14: Characters and karts
 
 Every racer gets a **distinct character** and a **choice of kart**, with a select screen and stats that change how the kart drives. Characters and designs must be original (§1, rule 1).
 
@@ -562,7 +606,7 @@ Every racer gets a **distinct character** and a **choice of kart**, with a selec
 | **Rusty**          | Old steam robot                                 | Heavy        | Wide body, chimney that puffs smoke      |
 | **Player default** | Customisable racer with a helmet                | Medium       | Helmet in the player's chosen colour     |
 
-- Each character is built from primitives (until M14), with a **clearly different silhouette**: recognisable on the minimap colour, from behind in the chase camera, and in the select screen.
+- Each character is built from primitives (until M15), with a **clearly different silhouette**: recognisable on the minimap colour, from behind in the chase camera, and in the select screen.
 - Each has a main colour (used for its minimap dot and HUD) and a short name label above the kart for nearby AI karts.
 - **Animations:** leans into turns, looks back when `Q` is held, bounces on landing, flails when spun out or falling, and celebrates at the finish (cheering when 1st–3rd, disappointed otherwise).
 
@@ -597,7 +641,7 @@ Every racer gets a **distinct character** and a **choice of kart**, with a selec
 - Character and kart **stats and data** live in `src/kart/roster.ts` and `config.ts` (game logic).
 - **Models and animations** live in `src/render/characters/` and `src/render/karts/` (§4.9 layering rule). The physics never depends on the model.
 
-#### M13 tests
+#### M14 tests
 
 - Stats are combined correctly for every character + kart combination (32 combinations).
 - Balance: in a simulated time trial on each track, the lap-time spread between the best and worst combination stays within the limit.
@@ -606,7 +650,7 @@ Every racer gets a **distinct character** and a **choice of kart**, with a selec
 
 **Done when:** all gates and tests pass, the select screen works with keyboard only, all 8 characters and 4 karts are visually distinct in the race and the preview, the stats noticeably change how each kart drives, and a full GP with a mixed field runs without console errors.
 
-### M14: Graphics upgrade
+### M15: Graphics upgrade
 
 Goal: a rich, textured look in the spirit of Tux Racer and newer kart racers, replacing the flat low-poly graphics. Game logic stays unchanged.
 
@@ -626,8 +670,8 @@ Goal: a rich, textured look in the spirit of Tux Racer and newer kart racers, re
 - Exponential fog matching each track's theme
 - Particle systems (instanced): dust behind karts off-road, drift sparks in the boost colours, boost exhaust flames, ambient sand or snow in the air
 - Post-processing with `EffectComposer`: ACES filmic tone mapping, bloom (needed for Neon Skyway), SSAO, light motion blur or radial blur during a boost, FXAA or SMAA
-- Character and kart models from glTF for all 8 characters and 4 karts from M13 (e.g. Kenney character and vehicle kits), keeping each character's silhouette, colours and animations; wheel rotation and steering animation; per-racer colours via material tint
-- Upgraded start/finish gantries in the same themes as M11, and the M12 scenery, sky, clouds and banners upgraded to textured models and materials (banner texts stay data in `config.ts`)
+- Character and kart models from glTF for all 8 characters and 4 karts from M14 (e.g. Kenney character and vehicle kits), keeping each character's silhouette, colours and animations; wheel rotation and steering animation; per-racer colours via material tint
+- Upgraded start/finish gantries in the same themes as M11, and the M13 scenery, sky, clouds and banners upgraded to textured models and materials (banner texts stay data in `config.ts`)
 
 #### Per track
 
@@ -673,6 +717,7 @@ Goal: a rich, textured look in the spirit of Tux Racer and newer kart racers, re
 - [x] M9 Track containment fixes and debug view
 - [x] M10 8-bit music and sound fix
 - [x] M11 New track layouts and start/finish gantries
-- [ ] M12 Scenery, sky, banners and rename to Wacky Karts
-- [ ] M13 Characters and karts
-- [ ] M14 Graphics upgrade
+- [ ] M12 Faster game, difficulty levels and aggressive AI
+- [ ] M13 Scenery, sky, banners and rename to Wacky Karts
+- [ ] M14 Characters and karts
+- [ ] M15 Graphics upgrade
