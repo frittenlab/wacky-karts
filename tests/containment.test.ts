@@ -146,8 +146,11 @@ describe('M9 containment (PLAN.md §7)', () => {
             for (let tick = 0; tick < 90; tick++) {
               kart.update(DT, THROTTLE, track);
               if (kart.falling || kart.respawning) continue;
-              const n = track.nearest(kart.x, kart.z, undefined, kart.y);
-              if (!track.wallAt(n.t)) continue;
+              // Measure in the kart's own (associated) frame: on stacked
+              // decks (M11 figure-8) a hint-less global scan resolves to
+              // the other road for a kart in the runoff at ground level.
+              const n = track.nearest(kart.x, kart.z, kart.nearestHint, kart.y);
+              if (!track.wallAt(n.t, n.route)) continue;
               const over = Math.abs(n.lateral) - boundaryOf(n.width);
               expect(over, `t=${t.toFixed(2)} deg=${deg} tick=${tick}`).toBeLessThanOrEqual(
                 WALL_TOL,
@@ -177,8 +180,8 @@ describe('M9 containment (PLAN.md §7)', () => {
               // First grounded tick after a jump: the landing position.
               if (wasAirborne && !kart.falling && !kart.respawning) {
                 wasAirborne = false;
-                const n = track.nearest(kart.x, kart.z, undefined, kart.y);
-                if (track.wallAt(n.t)) {
+                const n = track.nearest(kart.x, kart.z, kart.nearestHint, kart.y);
+                if (track.wallAt(n.t, n.route)) {
                   const over = Math.abs(n.lateral) - boundaryOf(n.width);
                   expect(over, `ramp t=${ramp.t} deg=${deg} tick=${tick}`).toBeLessThanOrEqual(
                     WALL_TOL,
@@ -295,7 +298,9 @@ describe('M9 containment (PLAN.md §7)', () => {
             `barrier at t=${b.t.toFixed(3)}`,
           ).toBeLessThanOrEqual(0.5);
           expect(
-            Math.abs(b.y - surfaceHeightAt(surface, { pos: p.pos, width: p.width, lateral })),
+            Math.abs(
+              b.y - surfaceHeightAt(surface, { pos: p.pos, width: p.width, lateral, bank: p.bank }),
+            ),
             `barrier base height at t=${b.t.toFixed(3)}`,
           ).toBeLessThanOrEqual(0.05);
           for (const gap of def.noWallRanges) {
@@ -323,7 +328,7 @@ describe('M9 containment (PLAN.md §7)', () => {
         }
       });
 
-      it('runs a full AI race with zero containment violations', () => {
+      it('runs a full AI race with zero containment violations', { timeout: 120_000 }, () => {
         const names = ['Sim', ...CONFIG.ai.roster.map((r) => r.name)];
         const karts = names.map((name, id) => new Kart({ id, name }));
         for (let slot = 0; slot < karts.length; slot++) {
@@ -354,7 +359,9 @@ describe('M9 containment (PLAN.md §7)', () => {
             }),
         );
         const items = new ItemSystem(def.itemBoxRows, spline, new Rng(77));
-        const maxTicks = 180 * CONFIG.tickRateHz;
+        // §4.4 lap times run 50-80 s (up to 90 s on Neon Skyway); budget
+        // per-lap time plus countdown and traffic slack.
+        const maxTicks = (def.laps * 95 + 60) * CONFIG.tickRateHz;
         let ticks = 0;
         while (race.phase !== 'finished' && ticks < maxTicks) {
           const inputs = controllers.map((c) => c.update(DT));
@@ -568,7 +575,7 @@ describe('M9 containment (PLAN.md §7)', () => {
         const lateral = b.side * boundaryOf(p.width);
         const expected = surfaceHeightAt(
           { kind: 'ground', y: -2 },
-          { pos: p.pos, width: p.width, lateral },
+          { pos: p.pos, width: p.width, lateral, bank: p.bank },
         );
         expect(Math.abs(b.y - expected)).toBeLessThanOrEqual(0.05);
       }

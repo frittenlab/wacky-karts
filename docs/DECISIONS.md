@@ -2,6 +2,64 @@
 
 Format: one line of context, one line of decision.
 
+## M11 - New track layouts and start/finish gantries
+
+- **Context:** §4.5 requires lap counting and positions to stay correct on
+  alternative routes, but giving branches their own checkpoints would
+  duplicate the lap tracker.
+  **Decision:** Branches are open splines whose local t maps linearly onto
+  the main-route [joinFrom, joinTo] window. Karts on a branch keep lap
+  progress in main-route terms, so checkpoints, standings and lap counting
+  work unchanged whichever route is driven.
+
+- **Context:** `TrackQuery.nearest` must associate a kart with one route at
+  a fork where both roads overlap, and the association must not flicker.
+  **Decision:** The existing integer hint encodes route + local sample
+  index (per-route sample offsets). A kart only switches to an overlapping
+  alternative when the alternative's on-road-ness is better by a hysteresis
+  margin (`routeSwitchHysteresis`), and a branch association goes stale once
+  the kart is past the branch's along-track span (open-spline nearest
+  clamps to its end sample and would otherwise pin the kart to it).
+
+- **Context:** On the figure-8 and the skyway spiral, road sections stack
+  directly above each other; a hint-less 2D nearest query snaps to the
+  wrong deck at the crossing.
+  **Decision:** Every nearest query in race logic now passes the kart's y
+  (`Race.update`, respawn planning, projectiles), so stacked decks resolve
+  by 3D distance. Containment probes measure in the kart's own hinted
+  frame for the same reason.
+
+- **Context:** Banking per control point can tilt the road far enough to
+  break the surface-height function.
+  **Decision:** `bank` values are clamped to `maxBankRad` (0.6 rad) before
+  interpolation; the clamp lives next to the other track sanity limits in
+  `config.ts`.
+
+- **Context:** §4.4 says gantry posts have collision but must never block
+  the road, and there is already a system for static collidable circles.
+  **Decision:** `track/gantry.ts` plans the arch as pure logic; its posts
+  (at `postOffsetU` beyond the road edge, inside the wall line) join the
+  hazard system's static obstacles, so they reuse the bale collision pass
+  instead of a new one.
+
+- **Context:** Hazard timing must be deterministic for tests (§7 M11).
+  **Decision:** Tumbleweed sweeps and gate open/close cycles are functions
+  of race time plus a per-hazard phase constant from the track def - no
+  runtime randomness anywhere in the hazard system.
+
+- **Context:** The M11 test list demands the three layouts be "clearly
+  different", which needs a measurable notion of shape difference.
+  **Decision:** `track/geometry.ts` derives a normalized turning signature
+  (absolute heading change per arc bucket, sum 1) from the same spline
+  samples the karts drive on; layouts must differ pairwise in L2 by >= 0.1
+  and in lap length by >= 15%. The drivability floor `minCornerRadiusU`
+  (11u) comes from v / (turnRate * driftMul) at full speed plus margin.
+
+- **Context:** Edge-light posts on no-wall sections would stand on another
+  route's road where a branch forks inside the runoff area.
+  **Decision:** `TrackBuilder` skips post positions that land on any other
+  route's road surface (`onOtherRoad` check before instancing).
+
 ## M10 - 8-bit music and sound fix
 
 - **Context:** The M10 spec requires every continuous or repeating sound

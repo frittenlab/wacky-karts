@@ -184,11 +184,23 @@ export const CONFIG = {
     startDelaySec: [0.4, 2.6],
     /** Item use: delay range after receiving an item (s). */
     itemUseDelaySec: [0.8, 2.5],
+    /**
+     * Route choice at forks (M11 §4.6): decision distance ahead of the
+     * split (u); the chance of taking the risky shortcut itself comes from
+     * the difficulty preset's `riskyRouteChance`.
+     */
+    forkDecisionAheadU: 30,
+    /**
+     * Hazard avoidance (M11 §4.6): hazards within this distance ahead of
+     * the AI's line shift the racing line away, by up to this many units.
+     */
+    hazardLookaheadU: 16,
+    hazardAvoidShiftU: 2.6,
     /** Difficulty presets (§4.6); selectable via defaultDifficulty. */
     difficulties: {
-      easy: { speedMul: 0.86, steerGain: 1.3, driftCurvatureMul: 1.3 },
-      normal: { speedMul: 0.94, steerGain: 1.6, driftCurvatureMul: 1.0 },
-      hard: { speedMul: 1.0, steerGain: 1.9, driftCurvatureMul: 0.85 },
+      easy: { speedMul: 0.86, steerGain: 1.3, driftCurvatureMul: 1.3, riskyRouteChance: 0.3 },
+      normal: { speedMul: 0.94, steerGain: 1.6, driftCurvatureMul: 1.0, riskyRouteChance: 0.45 },
+      hard: { speedMul: 1.0, steerGain: 1.9, driftCurvatureMul: 0.85, riskyRouteChance: 0.6 },
     },
     defaultDifficulty: 'normal',
   },
@@ -224,6 +236,31 @@ export const CONFIG = {
     gridStartBack: 8,
     gridSlotSpacing: 4.5,
     gridLateralOffset: 2.4,
+    /**
+     * Drivable corner-radius floor (u, M11 §4.4): at full speed with a
+     * drift the kart manages ~v / (turnRate * driftMul) = 30 / 3.19 ~ 9.4u;
+     * layouts must keep every sampled corner above this limit + margin.
+     */
+    minCornerRadiusU: 11,
+    /**
+     * Banking sanity clamp (rad, M11): control-point `bank` values are
+     * clamped to this before interpolation so a bad def cannot tilt the
+     * road past the point where the surface function breaks down.
+     */
+    maxBankRad: 0.6,
+    /**
+     * Lateral slop (u, M11 route switching): when comparing the current
+     * route against an overlapping alternative, a candidate whose nearest
+     * point is farther than this behind the current one is ignored.
+     */
+    routeSwitchMarginU: 2.5,
+    /**
+     * Route hysteresis (M11): a kart only switches to an overlapping
+     * alternative route when the alternative's on-road-ness (|lateral| /
+     * half-width) is better than the current route's by this margin. Keeps
+     * association stable at a fork where both roads overlap.
+     */
+    routeSwitchHysteresis: 0.3,
   },
 
   race: {
@@ -249,6 +286,76 @@ export const CONFIG = {
     pointsTable: [15, 12, 10, 8, 6, 4, 2, 1],
     /** Base RNG seed for the GP cup (grid shuffle, +1 per cup). */
     seedBase: 0xc0ffee,
+  },
+
+  /**
+   * Track hazards (M11 §4.4): hay bales (static, slow on contact), sand
+   * pits (slow patches), tumbleweeds (roll across the road, spin-out) and
+   * timed gates (moving barriers / laser gates). See track/hazards.ts.
+   */
+  hazards: {
+    /** Circle radius of a hay bale / gantry post / tumbleweed (u). */
+    baleRadius: 1.1,
+    postRadius: 0.7,
+    tumbleweedRadius: 1.0,
+    /** Speed multiplier kept after hitting a hay bale or gantry post. */
+    baleSpeedCut: 0.45,
+    /** Exponential drag per second while inside a bale contact (push-out). */
+    baleCooldownSec: 0.8,
+    /** Sand-pit speed factor (matches the desert off-road factor, §4.4). */
+    sandSpeedFactor: 0.4,
+    /** Sand-pit zone length along the track (u). */
+    sandZoneLengthU: 14,
+    /** Tumbleweed crossing: full sweep period (s) and lateral reach beyond
+     *  the road edge (u). */
+    tumbleweedPeriodSec: 5,
+    tumbleweedReachU: 3,
+    /** Timed gates: full cycle (s) and the fraction of it spent closed. */
+    gatePeriodSec: 4,
+    gateClosedFrac: 0.55,
+    /** Gate trigger half-length along the track (u). */
+    gateZoneHalfU: 1.2,
+    /** Spin-out length after a tumbleweed or closed-gate hit (s, §4.4). */
+    hazardSpinSec: 0.5,
+  },
+
+  /**
+   * Start/finish gantry (M11 §4.4): themed arch over the start line, posts
+   * outside the road with collision, checkered crossbar. Placement is pure
+   * logic in track/gantry.ts; meshes in render/TrackBuilder.ts.
+   */
+  gantry: {
+    /** Post centres this far beyond the road edge (u; inside the wall). */
+    postOffsetU: 2.2,
+    /** Crossbar height above the road (u). */
+    crossbarHeightU: 5.2,
+    /** Crossbar thickness (u, render look). */
+    crossbarThicknessU: 0.8,
+    /** Flag/cloth size on the crossbar (u, render look). */
+    bannerSizeU: 2.2,
+  },
+
+  /**
+   * Bridge under-structure (M11 §4.4): where the road runs this much above
+   * the terrain, pillars and side girders appear (render look only - the
+   * drivable surface is the spline itself).
+   */
+  bridge: {
+    /** Road height above the ground that counts as a bridge (u). */
+    minClearanceU: 2.5,
+    /** Pillar spacing along the bridge (u). */
+    pillarSpacingU: 16,
+    /** Pillar radius and girder height (u). */
+    pillarRadiusU: 0.9,
+    girderHeightU: 1.1,
+  },
+
+  /** Tunnel arches over the road (M11 §4.4, render look). */
+  tunnel: {
+    /** Arch inner radius beyond the road half-width (u). */
+    wallOffsetU: 2.4,
+    /** Arch height above the road (u). */
+    heightU: 5.0,
   },
 
   pads: {

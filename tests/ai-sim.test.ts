@@ -20,8 +20,6 @@ import { TRACKS } from '../src/track/tracks/index';
  */
 
 const DT = 1 / CONFIG.tickRateHz;
-/** Generous wall clock for one all-AI race before the sim is "stuck". */
-const MAX_RACE_SEC = 240;
 
 interface SimSummary {
   /** Finish time per kart id (s since GO), null = did not finish. */
@@ -68,8 +66,13 @@ function simulate(def: TrackDef, difficulty: AiDifficulty, seed: number): SimSum
   const spinOuts = new Array(karts.length).fill(0);
   const falls = new Array(karts.length).fill(0);
   const wasSpinning = new Array(karts.length).fill(false);
+  // Generous simulated time before the race is "stuck": laps at a
+  // worst-case 20 u/s plus a minute of grid and recovery margin. Lap
+  // length varies 1.5k-2.3k with the M11 rebuild, so a flat cap would
+  // DNF the longer tracks on easy.
+  const maxRaceSec = def.laps * (spline.totalLength / 20) + 60;
   let ticks = 0;
-  while (race.phase !== 'finished' && ticks < MAX_RACE_SEC * CONFIG.tickRateHz) {
+  while (race.phase !== 'finished' && ticks < maxRaceSec * CONFIG.tickRateHz) {
     const inputs = controllers.map((c) => c.update(DT));
     race.update(DT, karts, inputs, track);
     const positions = new Map(race.standings(karts).map((row) => [row.kart.id, row.position]));
@@ -113,30 +116,34 @@ describe('AI field simulation (M8 tuning)', () => {
   const DIFFICULTIES: AiDifficulty[] = ['easy', 'normal', 'hard'];
 
   for (const def of TRACKS) {
-    it(`${def.name}: completes on every difficulty with a difficulty spread`, () => {
-      const seed = 0x5eed + def.id.length;
-      const summaries = DIFFICULTIES.map((d) => simulate(def, d, seed));
-      summaries.forEach((s, i) => {
-        console.info(`[ai-sim] ${def.id}/${DIFFICULTIES[i]}: ${formatSummary(s)}`);
-      });
-
-      // Every kart finishes on every difficulty: the AI never gets stuck,
-      // falls are survivable, items do not soft-lock anyone.
-      summaries.forEach((s, i) => {
-        s.finishTimes.forEach((t, kart) => {
-          expect(t, `${def.id}/${DIFFICULTIES[i]} kart ${kart} finished`).not.toBeNull();
+    it(
+      `${def.name}: completes on every difficulty with a difficulty spread`,
+      { timeout: 240_000 },
+      () => {
+        const seed = 0x5eed + def.id.length;
+        const summaries = DIFFICULTIES.map((d) => simulate(def, d, seed));
+        summaries.forEach((s, i) => {
+          console.info(`[ai-sim] ${def.id}/${DIFFICULTIES[i]}: ${formatSummary(s)}`);
         });
-      });
 
-      // Difficulty presets separate the field: hard leaders finish clearly
-      // ahead of easy leaders (>= 2%), normal sits in between.
-      const [easy, normal, hard] = summaries.map(leaderTime);
-      expect(easy).not.toBeNull();
-      expect(normal).not.toBeNull();
-      expect(hard).not.toBeNull();
-      expect(hard!).toBeLessThan(normal! * 0.995);
-      expect(normal!).toBeLessThan(easy! * 0.995);
-      expect(hard!).toBeLessThan(easy! * 0.98);
-    });
+        // Every kart finishes on every difficulty: the AI never gets stuck,
+        // falls are survivable, items do not soft-lock anyone.
+        summaries.forEach((s, i) => {
+          s.finishTimes.forEach((t, kart) => {
+            expect(t, `${def.id}/${DIFFICULTIES[i]} kart ${kart} finished`).not.toBeNull();
+          });
+        });
+
+        // Difficulty presets separate the field: hard leaders finish clearly
+        // ahead of easy leaders (>= 2%), normal sits in between.
+        const [easy, normal, hard] = summaries.map(leaderTime);
+        expect(easy).not.toBeNull();
+        expect(normal).not.toBeNull();
+        expect(hard).not.toBeNull();
+        expect(hard!).toBeLessThan(normal! * 0.995);
+        expect(normal!).toBeLessThan(easy! * 0.995);
+        expect(hard!).toBeLessThan(easy! * 0.98);
+      },
+    );
   }
 });

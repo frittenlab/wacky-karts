@@ -98,8 +98,20 @@ export class Hud {
   /** Timestamp of the last FPS readout refresh (throttled). */
   private fpsShownAt = 0;
 
-  /** Minimap track path in canvas coordinates, set once by setTrackPath. */
-  private trackPath: readonly { x: number; y: number }[] = [];
+  /**
+   * Minimap track segments in canvas coordinates, sorted by world height
+   * (M11): where the layout crosses itself - banked spirals, skyway
+   * bridges - the upper road draws over the lower one. Set once by
+   * setTrackPath.
+   */
+  private mapSegments: readonly {
+    ax: number;
+    ay: number;
+    bx: number;
+    by: number;
+  }[] = [];
+  /** Start-line marker in canvas coordinates (M11). */
+  private startDot: { x: number; y: number } | null = null;
   private transform: MinimapTransform | null = null;
   private bannerText = '';
 
@@ -138,16 +150,21 @@ export class Hud {
 
   /**
    * Precompute the minimap from spline centerline samples: a fitted, padded,
-   * uniform-scale top-down view of the track.
+   * uniform-scale top-down view of the track. M11: takes the alt-route
+   * branch paths too, and splits every path into height-sorted segments so
+   * bridge crossings read correctly (upper road on top).
    */
-  setTrackPath(samples: readonly { x: number; z: number }[]): void {
+  setTrackPath(
+    main: readonly { x: number; y: number; z: number }[],
+    branches: readonly { x: number; y: number; z: number }[][] = [],
+  ): void {
     const size = this.minimap.width;
     const pad = 14;
     let minX = Infinity;
     let maxX = -Infinity;
     let minZ = Infinity;
     let maxZ = -Infinity;
-    for (const s of samples) {
+    for (const s of [...main, ...branches.flat()]) {
       minX = Math.min(minX, s.x);
       maxX = Math.max(maxX, s.x);
       minZ = Math.min(minZ, s.z);
@@ -160,7 +177,26 @@ export class Hud {
       cz: (minZ + maxZ) / 2,
       size,
     };
-    this.trackPath = samples.map((s) => this.worldToCanvas(s.x, s.z));
+
+    const segments: { ax: number; ay: number; bx: number; by: number; y: number }[] = [];
+    const addPath = (
+      points: readonly { x: number; y: number; z: number }[],
+      closed: boolean,
+    ): void => {
+      const count = closed ? points.length : points.length - 1;
+      for (let i = 0; i < count; i++) {
+        const a = points[i]!;
+        const b = points[(i + 1) % points.length]!;
+        const ca = this.worldToCanvas(a.x, a.z);
+        const cb = this.worldToCanvas(b.x, b.z);
+        segments.push({ ax: ca.x, ay: ca.y, bx: cb.x, by: cb.y, y: Math.min(a.y, b.y) });
+      }
+    };
+    addPath(main, true);
+    for (const branch of branches) addPath(branch, false);
+    segments.sort((p, q) => p.y - q.y);
+    this.mapSegments = segments;
+    this.startDot = main.length > 0 ? this.worldToCanvas(main[0]!.x, main[0]!.z) : null;
     this.drawMinimap([]);
   }
 
@@ -253,19 +289,26 @@ export class Hud {
     const size = this.minimap.width;
     ctx.clearRect(0, 0, size, size);
 
-    if (this.trackPath.length > 1) {
+    // Track: height-sorted segments (M11) - lower roads first, so a bridge
+    // or banked spiral crossing draws the upper roadway on top.
+    if (this.mapSegments.length > 0) {
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
       ctx.lineWidth = 5;
-      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      const first = this.trackPath[0]!;
-      ctx.moveTo(first.x, first.y);
-      for (let i = 1; i < this.trackPath.length; i++) {
-        const p = this.trackPath[i]!;
-        ctx.lineTo(p.x, p.y);
+      for (const seg of this.mapSegments) {
+        ctx.moveTo(seg.ax, seg.ay);
+        ctx.lineTo(seg.bx, seg.by);
       }
-      ctx.closePath();
       ctx.stroke();
+    }
+
+    // Start-line marker (M11).
+    if (this.startDot) {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(this.startDot.x, this.startDot.y, 3, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     for (const kart of karts) {

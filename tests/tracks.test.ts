@@ -33,23 +33,35 @@ describe('M6 tracks (PLAN.md §4.4)', () => {
 
       it('builds a spline of sane size with positive widths', () => {
         expect(spline.totalLength).toBeGreaterThan(200);
-        expect(spline.totalLength).toBeLessThan(1000);
+        // M11 rebuild: the three circuits run 1.5k-2.3k per lap (§4.4).
+        expect(spline.totalLength).toBeLessThan(2600);
         for (const s of spline.samples) {
           expect(Number.isFinite(s.pos.x)).toBe(true);
           expect(Number.isFinite(s.pos.y)).toBe(true);
           expect(Number.isFinite(s.pos.z)).toBe(true);
           expect(s.width).toBeGreaterThanOrEqual(8);
         }
-        // The road never folds back onto itself: non-adjacent samples
-        // (arc distance >= 25 u) stay clear of each other.
-        const step = Math.max(2, Math.ceil(25 / (spline.totalLength / spline.samples.length)));
+        // The road never folds back onto itself: samples at least 25 u
+        // apart in ARC distance stay clear of each other by more than
+        // half the combined road width plus a 2 u margin - the M11
+        // self-clearance rule - unless the track legitimately bridges
+        // over itself (banked spirals and skyway crossings clear each
+        // other vertically). Arc distance must be measured directly:
+        // samples are uniform in segment parameter, not arc length, so
+        // index gaps mean different things on 8 u hairpin segments and
+        // 55 u straights (M11 lesson).
         for (let i = 0; i < spline.samples.length; i++) {
-          for (let j = i + step; j < spline.samples.length; j++) {
-            // Skip pairs adjacent through the loop seam as well.
-            if (spline.samples.length - (j - i) < step) continue;
-            const a = spline.samples[i]!.pos;
-            const b = spline.samples[j]!.pos;
-            expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(10);
+          for (let j = i + 1; j < spline.samples.length; j++) {
+            const a = spline.samples[i]!;
+            const b = spline.samples[j]!;
+            const dt = Math.abs(a.t - b.t);
+            if (Math.min(dt, 1 - dt) * spline.totalLength < 25) continue;
+            if (Math.abs(a.pos.y - b.pos.y) >= CONFIG.bridge.minClearanceU) continue;
+            const minClear = (a.width + b.width) / 4 + 2;
+            expect(
+              Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z),
+              `samples ${i}/${j}`,
+            ).toBeGreaterThan(minClear);
           }
         }
       });
@@ -108,8 +120,10 @@ describe('M6 tracks (PLAN.md §4.4)', () => {
 
         const dt = 1 / CONFIG.tickRateHz;
         let ticks = 0;
-        // 120 simulated seconds is ample for 2 laps on the longest track.
-        while (tracker.progress < 2 && ticks < 120 * CONFIG.tickRateHz) {
+        // Two laps at a worst-case 20 u/s plus recovery margin; lap
+        // lengths span 1.5k-2.3k after the M11 rebuild (§4.4).
+        const budgetSec = Math.ceil((2 * spline.totalLength) / 20) + 30;
+        while (tracker.progress < 2 && ticks < budgetSec * CONFIG.tickRateHz) {
           kart.update(dt, ai.update(dt), query);
           tracker.update(query.nearest(kart.x, kart.z).t);
           ticks++;

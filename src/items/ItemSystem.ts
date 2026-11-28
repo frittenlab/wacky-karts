@@ -259,7 +259,8 @@ export class ItemSystem {
       p.z += p.vz * dt;
 
       // Keep the orb on the road; Bouncer Orbs reflect off walls (§4.3).
-      const n = track.nearest(p.x, p.z);
+      // Height-aware so orbs under a bridge stay on their own level (M11).
+      const n = track.nearest(p.x, p.z, undefined, p.y);
       p.y = n.pos.y + 0.35;
       const wall = n.width / 2 - 0.4;
       if (Math.abs(n.lateral) > wall) {
@@ -300,7 +301,7 @@ export class ItemSystem {
    * tangent (§4.3). Without a target (shooter led the race) it flies on.
    */
   private steerSeeker(p: Projectile, karts: readonly Kart[], track: TrackQuery): void {
-    const n = track.nearest(p.x, p.z);
+    const n = track.nearest(p.x, p.z, undefined, p.y);
     let dx = n.tangent.x;
     let dz = n.tangent.z;
     const target = p.targetId >= 0 ? karts.find((k) => k.id === p.targetId) : undefined;

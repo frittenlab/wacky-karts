@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import type { Kart, KartRenderState } from '../kart/Kart';
 import type { ItemRenderState } from '../items/ItemSystem';
+import type { HazardRenderState } from '../track/hazards';
 import type { Spline } from '../track/spline';
 import type { TrackDef } from '../track/TrackDef';
 import { DECK_SURFACE, type OffroadSurface } from '../track/surface';
@@ -84,6 +85,44 @@ export class RaceView {
     transparent: true,
     opacity: 0.28,
     depthWrite: false,
+  });
+
+  // Hazard visuals (M11 §4.4), pooled per kind exactly like the items.
+  // Gantry posts are skipped: the themed gantry mesh in the track group
+  // already draws them at the same position.
+  private readonly baleMeshes: THREE.Mesh[] = [];
+  private readonly sandMeshes: THREE.Mesh[] = [];
+  private readonly weedMeshes: THREE.Mesh[] = [];
+  private readonly gateMeshes: THREE.Mesh[] = [];
+  private weedSpin = 0;
+  private readonly baleGeometry = new THREE.CylinderGeometry(1, 1, 1.5, 10);
+  private readonly sandGeometry = new THREE.PlaneGeometry(1, 1);
+  private readonly weedGeometry = new THREE.IcosahedronGeometry(1, 1);
+  private readonly gateGeometry = new THREE.BoxGeometry(1, 1, 1);
+  private readonly baleMaterial = new THREE.MeshStandardMaterial({
+    color: 0xc9a24b,
+    roughness: 1,
+  });
+  private readonly sandMaterial = new THREE.MeshStandardMaterial({
+    color: 0xd8c088,
+    roughness: 1,
+  });
+  private readonly weedMaterial = new THREE.MeshStandardMaterial({
+    color: 0x8a6a3c,
+    roughness: 1,
+    flatShading: true,
+  });
+  private readonly gateClosedMaterial = new THREE.MeshStandardMaterial({
+    color: 0xff3344,
+    emissive: 0xff3344,
+    emissiveIntensity: 1.1,
+    roughness: 0.5,
+  });
+  private readonly gateOpenMaterial = new THREE.MeshStandardMaterial({
+    color: 0x2a3f35,
+    emissive: 0x22cc66,
+    emissiveIntensity: 0.2,
+    roughness: 0.8,
   });
 
   constructor(container: HTMLElement) {
@@ -209,6 +248,70 @@ export class RaceView {
   }
 
   /**
+   * Sync track-hazard meshes (M11 §4.4): hay bales, sand patches,
+   * tumbleweeds and timed gates, pooled per kind from the HazardSystem's
+   * stable-index render state. Gantry posts are drawn by the track group's
+   * gantry mesh instead, so their pool entries are skipped.
+   */
+  syncHazards(state: readonly HazardRenderState[], frameDt: number): void {
+    const counts = { bale: 0, sand: 0, tumbleweed: 0, gate: 0 };
+    for (const h of state) {
+      if (h.kind !== 'post') counts[h.kind]++;
+    }
+    this.weedSpin += frameDt * 7;
+
+    this.pool(this.baleMeshes, counts.bale, () =>
+      this.makeMesh(this.baleGeometry, this.baleMaterial),
+    );
+    this.pool(this.sandMeshes, counts.sand, () => {
+      const mesh = this.makeMesh(this.sandGeometry, this.sandMaterial);
+      mesh.rotation.x = -Math.PI / 2;
+      return mesh;
+    });
+    this.pool(this.weedMeshes, counts.tumbleweed, () =>
+      this.makeMesh(this.weedGeometry, this.weedMaterial),
+    );
+    this.pool(this.gateMeshes, counts.gate, () =>
+      this.makeMesh(this.gateGeometry, this.gateClosedMaterial),
+    );
+
+    const idx = { bale: 0, sand: 0, tumbleweed: 0, gate: 0 };
+    for (const h of state) {
+      if (h.kind === 'post') continue;
+      if (h.kind === 'bale') {
+        const mesh = this.baleMeshes[idx.bale++]!;
+        mesh.visible = true;
+        mesh.scale.set(h.halfWidth, 1, h.halfWidth);
+        mesh.position.set(h.x, h.y + 0.75, h.z);
+      } else if (h.kind === 'sand') {
+        const mesh = this.sandMeshes[idx.sand++]!;
+        mesh.visible = true;
+        // Flat patch: with Euler XYZ the plane is first spun by the track
+        // heading (z) then flattened (x = -90 deg), which leaves local x
+        // across the road and local y along it.
+        mesh.rotation.set(-Math.PI / 2, 0, h.heading);
+        mesh.scale.set(h.acrossU ?? 6, h.halfWidth * 2, 1);
+        mesh.position.set(h.x, h.y + 0.04, h.z);
+      } else if (h.kind === 'tumbleweed') {
+        const mesh = this.weedMeshes[idx.tumbleweed++]!;
+        mesh.visible = true;
+        mesh.scale.setScalar(h.halfWidth);
+        mesh.position.set(h.x, h.y, h.z);
+        mesh.rotation.set(this.weedSpin, 0, this.weedSpin * 0.6);
+      } else {
+        const mesh = this.gateMeshes[idx.gate++]!;
+        mesh.visible = true;
+        // Barrier bar across the road: local x spans the road (rotation.y
+        // = travel heading), y is the bar thickness, z the road direction.
+        mesh.material = h.active ? this.gateClosedMaterial : this.gateOpenMaterial;
+        mesh.scale.set(h.halfWidth * 2, 0.55, 0.35);
+        mesh.rotation.set(0, h.heading, 0);
+        mesh.position.set(h.x, h.y + 1.05, h.z);
+      }
+    }
+  }
+
+  /**
    * Sync all visuals and the camera for one rendered frame, then render.
    * Reads simulation state only; never mutates it. `telemetry` feeds the
    * F4 debug readout (M9) and may be null outside a race.
@@ -236,10 +339,11 @@ export class RaceView {
       visual.sparks.object.visible = visible;
       visual.model.group.position.set(s.x, s.y, s.z);
       // Body attitude (M9): ground pitch follows the driven surface, and a
-      // falling kart tumbles. Spin-out adds two full turns on yaw (4*pi
-      // wraps to 0, blending in and out seamlessly).
+      // falling kart tumbles. M11: the body also rolls with the road
+      // banking (Kart.groundRoll). Spin-out adds two full turns on yaw
+      // (4*pi wraps to 0, blending in and out seamlessly).
       const pitch = kart.falling ? kart.tumbleAngle : -kart.groundPitch;
-      const roll = kart.falling ? kart.tumbleAngle * 0.6 : 0;
+      const roll = kart.falling ? kart.tumbleAngle * 0.6 : kart.groundRoll;
       visual.model.group.rotation.set(
         pitch,
         s.heading + (kart.spinning ? kart.spinPhase * Math.PI * 4 : 0),
@@ -284,7 +388,15 @@ export class RaceView {
 
   dispose(): void {
     for (const visual of this.visuals) visual.sparks.dispose();
-    for (const mesh of [...this.boxMeshes, ...this.slickMeshes, ...this.projectileMeshes]) {
+    for (const mesh of [
+      ...this.boxMeshes,
+      ...this.slickMeshes,
+      ...this.projectileMeshes,
+      ...this.baleMeshes,
+      ...this.sandMeshes,
+      ...this.weedMeshes,
+      ...this.gateMeshes,
+    ]) {
       this.renderer.scene.remove(mesh);
     }
     this.boxGeometry.dispose();
@@ -292,12 +404,21 @@ export class RaceView {
     this.orbGeometry.dispose();
     this.shieldGeometry.dispose();
     this.beamGeometry.dispose();
+    this.baleGeometry.dispose();
+    this.sandGeometry.dispose();
+    this.weedGeometry.dispose();
+    this.gateGeometry.dispose();
     this.boxMaterial.dispose();
     this.slickMaterial.dispose();
     this.bouncerMaterial.dispose();
     this.seekerMaterial.dispose();
     this.shieldMaterial.dispose();
     this.beamMaterial.dispose();
+    this.baleMaterial.dispose();
+    this.sandMaterial.dispose();
+    this.weedMaterial.dispose();
+    this.gateClosedMaterial.dispose();
+    this.gateOpenMaterial.dispose();
     this.fadeEl.remove();
     this.debug.dispose();
     this.renderer.dispose();

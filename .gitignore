@@ -6,3 +6,6 @@ coverage/
 .eslintcache
 test-results/
 playwright-report/
+# Dev-only probe screenshots in the repo root (FPS/visual probes)
+/.probe-*
+/*.png

@@ -7,6 +7,8 @@ import { ItemSystem } from '../items/ItemSystem';
 import { RaceView } from '../render/raceView';
 import { Spline } from '../track/spline';
 import { SplineTrackQuery } from '../track/TrackQuery';
+import { HazardSystem } from '../track/hazards';
+import { gantryObstacles, planGantry } from '../track/gantry';
 import { TRACKS, trackById } from '../track/tracks/index';
 import type { TrackDef } from '../track/TrackDef';
 import { Rng } from './rng';
@@ -90,6 +92,8 @@ export class Game {
   private trackQuery: SplineTrackQuery | null = null;
   private race: Race | null = null;
   private items: ItemSystem | null = null;
+  /** Track hazards (M11 §4.4): bales, sand, tumbleweeds, timed gates. */
+  private hazards: HazardSystem | null = null;
   private controllers: readonly KartController[] = [];
   /** Grid order of the running race: slot index -> kart id. */
   private lastGridOrder: readonly number[] = [];
@@ -515,6 +519,7 @@ export class Game {
   render(alpha: number, frameDt: number): void {
     if (!this.raceLoaded) return;
     this.view.syncItems(this.items!.renderState, frameDt);
+    this.view.syncHazards(this.hazards!.renderState(), frameDt);
     const tracker = this.race!.stateOf(this.player).tracker;
     this.view.render(this.karts, this.player, alpha, frameDt, this.input.isDown('lookBack'), {
       lap: tracker.currentLap,
@@ -552,6 +557,13 @@ export class Game {
     this.lastGridOrder = gridOrder;
     this.spline = new Spline(def.points);
     this.trackQuery = new SplineTrackQuery(def, this.spline);
+    // Hazards (M11): planned from the def, plus the start-gantry posts as
+    // static collision obstacles.
+    this.hazards = new HazardSystem(
+      def,
+      this.spline,
+      gantryObstacles(planGantry(def, this.spline)),
+    );
 
     this.view.loadTrack(def, this.spline);
     this.view.clearKarts();
@@ -591,7 +603,14 @@ export class Game {
     this.music.stop(0.05);
     this.results.hide();
     this.gpScreens.hide();
-    this.hud.setTrackPath(this.spline.samples.map((s) => s.pos));
+    // Minimap (M11): main loop plus every alt-route branch, so fork
+    // shortcuts are visible while racing.
+    this.hud.setTrackPath(
+      this.spline.samples.map((s) => ({ x: s.pos.x, y: s.pos.y, z: s.pos.z })),
+      this.trackQuery.routeInfos
+        .slice(1)
+        .map((r) => r.spline.samples.map((s) => ({ x: s.pos.x, y: s.pos.y, z: s.pos.z }))),
+    );
     this.hud.show(true);
     this.setState('countdown');
     this.view.snapBehind(this.player.renderState(1));
@@ -658,6 +677,9 @@ export class Game {
     // Items run after the karts move, using this tick's standings.
     const positions = new Map(race.standings(this.karts).map((row) => [row.kart.id, row.position]));
     this.items!.update(dt, this.karts, inputs, trackQuery, positions);
+    // Hazards move after the karts: tumbleweeds roll and timed gates flip
+    // on the deterministic race clock (M11).
+    this.hazards!.update(dt, this.karts, trackQuery);
 
     this.playRaceSounds(prevRolling);
 
@@ -740,6 +762,7 @@ export class Game {
             difficulty: this.setupScreen.difficultyOf,
             playerProgress,
             ownProgress: playerProgress,
+            hazards: () => this.hazards!.avoidanceInfo(),
           })
         : new PlayerController(this.input),
       ...this.karts.slice(1).map(
@@ -751,6 +774,7 @@ export class Game {
             difficulty: this.setupScreen.difficultyOf,
             playerProgress,
             ownProgress: () => race.stateOf(kart).tracker.progress,
+            hazards: () => this.hazards!.avoidanceInfo(),
           }),
       ),
     ];

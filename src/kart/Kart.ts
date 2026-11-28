@@ -2,6 +2,7 @@ import { CONFIG } from '../config';
 import { clamp, damp, lerp, lerpAngle } from '../core/math';
 import type { NearestPoint, TrackPoint } from '../track/spline';
 import type { OffroadSurface } from '../track/TrackDef';
+import type { ForkInfo, RoutedNearest } from '../track/TrackQuery';
 import { surfaceHeightAt } from '../track/surface';
 import { DriftCharge } from './drift';
 import type { ItemType } from '../items/rollTable';
@@ -25,20 +26,35 @@ export interface KartController {
 
 /** The slice of track data kart physics needs (implemented by TrackQuery.ts). */
 export interface TrackQuery {
-  nearest(x: number, z: number, hint?: number, y?: number): NearestPoint;
+  /** Route-aware nearest point: main loop = route 0, branches above (M11). */
+  nearest(x: number, z: number, hint?: number, y?: number): RoutedNearest;
   readonly offroadSpeedFactor: number;
   /** Surface beyond the road edge (M9): drives the kart's ground height. */
   readonly offroadSurface: OffroadSurface;
   /** Total arc length of the loop (u). */
   readonly lengthU: number;
-  /** Point on the centre line at arc position t (M9 respawn planning). */
-  pointAt(t: number): TrackPoint;
-  /** True when a boost pad (§4.4) covers arc position t. */
-  boostPadAt(t: number): boolean;
+  /** Point on the centre line at arc position t of a route (M9, M11). */
+  pointAt(t: number, route?: number): TrackPoint;
+  /** True when a boost pad (§4.4) covers arc position t on the route. */
+  boostPadAt(t: number, route?: number): boolean;
   /** True when a jump-ramp launch lip (§4.4) covers arc position t. */
-  jumpRampAt(t: number): boolean;
+  jumpRampAt(t: number, route?: number): boolean;
   /** True when walls line the track at t; false in no-wall gaps (§4.4). */
-  wallAt(t: number): boolean;
+  wallAt(t: number, route?: number): boolean;
+  /** Number of routable splines: 1 + alternative routes (M11). */
+  readonly routeCount: number;
+  /** Speed factor for driving on a route's road (grass/sand, M11). */
+  routeSpeedFactor(route: number): number;
+  /** The next fork ahead of main-route t (M11 AI route choice). */
+  nextFork(t: number): ForkInfo | null;
+  /** Point `distU` ahead of t along a route (M11 AI route choice). */
+  pointAhead(t: number, distU: number, route?: number): TrackPoint;
+  /**
+   * Move back `distU` along a route from t (M11 respawn planning): stays on
+   * the branch, dropping to the main loop before the fork if it runs off
+   * the branch start.
+   */
+  pullBack(t: number, route: number, distU: number): { t: number; route: number };
 }
 
 export interface KartOptions {
@@ -90,6 +106,17 @@ export class Kart {
    * surface actually driven over this tick (M9 cause #5).
    */
   groundPitch = 0;
+  /**
+   * Ground roll for the render layer (rad, M11): road banking at the
+   * driven-over sample; positive raises the left edge.
+   */
+  groundRoll = 0;
+  /**
+   * Route the kart is currently driving (M11): 0 = main loop, i = the
+   * (i-1)-th alternative route. Updated every tick from the nearest query;
+   * Race reads it for route-aware respawn planning.
+   */
+  routeIndex = 0;
 
   /** Vertical velocity while airborne (u/s). */
   private vy = 0;
@@ -102,6 +129,8 @@ export class Kart {
   private respawnHeading = 0;
   /** Nearest-sample hint at the respawn point (M9: no global rescan there). */
   private respawnIndex = 0;
+  /** Route the respawn point sits on (M11 branches). */
+  private respawnRoute = 0;
   /** Road height at the point the kart fell from (rescue drop check, M9). */
   private fallRoadY = 0;
   /** Ramp-zone latch: launch only when entering the zone, not every tick. */
@@ -125,8 +154,10 @@ export class Kart {
   itemUses = 0;
   /** Remaining item-roll animation time; the item is usable at 0. */
   itemRollTimer = 0;
-  /** Remaining spin-out time (hit by Oil Slick / orb). */
+  /** Remaining spin-out time (hit by Oil Slick / orb / track hazard). */
   private spinTimer = 0;
+  /** Total length of the current spin-out, for the phase (M11 hazards). */
+  private spinTotalSec: number = CONFIG.items.spinOutSec;
   /** Remaining Storm Cloud slow time. */
   private stormTimer = 0;
   /** Remaining Shield Bubble time; absorbs exactly one hit. */
@@ -148,6 +179,15 @@ export class Kart {
   private prevY = 0;
   private prevZ = 0;
   private prevHeading = 0;
+
+  /**
+   * Read-only view of the nearest-sample hint: the kart's associated
+   * route frame. Tests use it to measure containment in the same frame
+   * the kart is simulated in (stacked decks resolve wrongly without it).
+   */
+  get nearestHint(): number {
+    return this.nearestIndex;
+  }
 
   constructor(options: KartOptions) {
     this.id = options.id;
@@ -192,7 +232,7 @@ export class Kart {
   /** Spin-out progress in [0, 1]; the render layer spins the model. */
   get spinPhase(): number {
     if (this.spinTimer <= 0) return 0;
-    return 1 - this.spinTimer / CONFIG.items.spinOutSec;
+    return 1 - this.spinTimer / this.spinTotalSec;
   }
 
   /** True while a Shield Bubble is up; it absorbs exactly one hit. */
@@ -225,9 +265,16 @@ export class Kart {
     return this.respawnTimer;
   }
 
-  /** Spin the kart out (Oil Slick / orb hit). Re-hits extend nothing. */
-  spinOut(): void {
-    if (this.spinTimer <= 0) this.spinTimer = CONFIG.items.spinOutSec;
+  /**
+   * Spin the kart out (Oil Slick / orb hit / M11 track hazard). The default
+   * length is the item spin-out; track hazards pass their own (0.5 s,
+   * §4.4). Re-hits extend nothing.
+   */
+  spinOut(durationSec: number = CONFIG.items.spinOutSec): void {
+    if (this.spinTimer <= 0) {
+      this.spinTimer = durationSec;
+      this.spinTotalSec = durationSec;
+    }
   }
 
   /** Raise a Shield Bubble for CONFIG.items.shieldSec. */
@@ -287,7 +334,9 @@ export class Kart {
     this.prevZ = z;
     this.prevHeading = heading;
     this.nearestIndex = nearestIndex;
+    this.routeIndex = 0;
     this.groundPitch = 0;
+    this.groundRoll = 0;
   }
 
   /** Reset vertical + respawn state (shared by resetTo and respawning). */
@@ -311,13 +360,22 @@ export class Kart {
    * Override the respawn placement (M9): Race computes the last-checkpoint
    * respawn point and injects it here while the kart is still falling or
    * waiting; without an override the kart reappears at the fall point.
+   * `route` keeps the respawn on the branch the kart fell from (M11).
    */
-  setRespawnPoint(x: number, y: number, z: number, heading: number, nearestIndex: number): void {
+  setRespawnPoint(
+    x: number,
+    y: number,
+    z: number,
+    heading: number,
+    nearestIndex: number,
+    route = 0,
+  ): void {
     this.respawnX = x;
     this.respawnY = y;
     this.respawnZ = z;
     this.respawnHeading = heading;
     this.respawnIndex = nearestIndex;
+    this.respawnRoute = route;
   }
 
   /**
@@ -341,6 +399,7 @@ export class Kart {
     this.prevZ = z;
     this.prevHeading = heading;
     this.nearestIndex = this.respawnIndex;
+    this.routeIndex = this.respawnRoute;
   }
 
   /** Advance the simulation by one fixed tick. */
@@ -409,17 +468,17 @@ export class Kart {
     // --- Surface ----------------------------------------------------------
     let nearest = track.nearest(this.x, this.z, this.nearestIndex, this.y);
     this.nearestIndex = nearest.index;
+    this.routeIndex = nearest.route;
     const roadHalf = nearest.width / 2;
     this.offRoad = Math.abs(nearest.lateral) > roadHalf;
     const boostMul = this.boostTimer > 0 ? CONFIG.race.boostSpeedMultiplier : 1;
     const speedScale = clamp(input.speedScale ?? 1, 0, 2);
     const stormMul = this.stormTimer > 0 ? CONFIG.items.stormSlowFactor : 1;
-    const effMax =
-      CONFIG.kart.maxSpeed *
-      boostMul *
-      speedScale *
-      stormMul *
-      (this.offRoad ? track.offroadSpeedFactor : 1);
+    // A route may itself slow the kart (grass/sand shortcut, M11 §4.4).
+    const surfaceMul = this.offRoad
+      ? track.offroadSpeedFactor
+      : track.routeSpeedFactor(nearest.route);
+    const effMax = CONFIG.kart.maxSpeed * boostMul * speedScale * stormMul * surfaceMul;
 
     // --- Longitudinal -----------------------------------------------------
     if (throttle > 0) {
@@ -461,18 +520,22 @@ export class Kart {
     // --- Ground height / vertical (jump ramps, falls; §4.4, M9) --------------
     nearest = track.nearest(this.x, this.z, this.nearestIndex, this.y);
     this.nearestIndex = nearest.index;
+    this.routeIndex = nearest.route;
     const roadHalfNow = nearest.width / 2;
-    // Drivable surface at the current lateral offset: road height on the
-    // tarmac, terrain blend (or deck level) in the runoff (M9 root cause #4).
+    // Drivable surface at the current lateral offset: banked road plane on
+    // the tarmac, terrain blend (or deck level) in the runoff (M9 cause #4,
+    // M11 banking).
     const surfaceY = surfaceHeightAt(track.offroadSurface, nearest);
 
-    // Ground pitch for the render layer (M9 cause #5): road slope along the
-    // kart's travel direction, so the nose dips on descents while driving
-    // forwards and flips when reversing along the tangent.
+    // Ground pitch and roll for the render layer (M9 cause #5, M11): road
+    // slope along the kart's travel direction, so the nose dips on descents
+    // while driving forwards and flips when reversing along the tangent;
+    // the roll follows the road banking.
     if (!this.airborne) {
       const tanH = Math.hypot(nearest.tangent.x, nearest.tangent.z) || 1;
       const align = (fx * nearest.tangent.x + fz * nearest.tangent.z) / tanH;
       this.groundPitch = Math.atan((nearest.tangent.y / tanH) * align);
+      this.groundRoll = nearest.bank;
     }
 
     if (this.airborne) {
@@ -503,7 +566,7 @@ export class Kart {
       // enough speed - a standstill kart must not hop off the minVy floor
       // (M9).
       const inRamp =
-        track.jumpRampAt(nearest.t) &&
+        track.jumpRampAt(nearest.t, nearest.route) &&
         Math.abs(nearest.lateral) <= roadHalfNow * CONFIG.ramps.widthFrac;
       if (inRamp && !this.wasInRampZone && Math.abs(this.speed) >= CONFIG.ramps.minLaunchSpeed) {
         this.vy = clamp(
@@ -519,7 +582,7 @@ export class Kart {
       // Boost pads (§4.4): refreshing the timer each tick makes the boost
       // outlast the pad by exactly CONFIG.pads.boostSec.
       const onPad =
-        track.boostPadAt(nearest.t) &&
+        track.boostPadAt(nearest.t, nearest.route) &&
         Math.abs(nearest.lateral) <= roadHalfNow * CONFIG.pads.widthFrac;
       if (onPad) this.boost(CONFIG.pads.boostSec);
     }
@@ -529,7 +592,7 @@ export class Kart {
     // kart is grounded or airborne, so ramp jumps over a gap edge also fall.
     if (
       !this.falling &&
-      !track.wallAt(nearest.t) &&
+      !track.wallAt(nearest.t, nearest.route) &&
       Math.abs(nearest.lateral) > roadHalfNow + CONFIG.fall.edgeMargin
     ) {
       this.falling = true;
@@ -546,6 +609,7 @@ export class Kart {
         nearest.pos.z,
         Math.atan2(nearest.tangent.x, nearest.tangent.z),
         nearest.index,
+        nearest.route,
       );
     }
 
@@ -554,7 +618,11 @@ export class Kart {
     // airborne: ramp launches used to fly over the boundary and land outside
     // (M9 root cause #2). No-wall sections are handled by the fall above.
     const boundary = roadHalfNow + CONFIG.track.wallMargin;
-    if (!this.falling && track.wallAt(nearest.t) && Math.abs(nearest.lateral) > boundary) {
+    if (
+      !this.falling &&
+      track.wallAt(nearest.t, nearest.route) &&
+      Math.abs(nearest.lateral) > boundary
+    ) {
       if (this.airborne) {
         // Position clamp plus outward-velocity reflection (no speed cut:
         // grinding along the top of a wall should not brake a jump).
@@ -597,7 +665,8 @@ export class Kart {
     if (this.airborne || this.falling || this.respawning) return;
     const nearest = track.nearest(this.x, this.z, this.nearestIndex, this.y);
     this.nearestIndex = nearest.index;
-    if (!track.wallAt(nearest.t)) return;
+    this.routeIndex = nearest.route;
+    if (!track.wallAt(nearest.t, nearest.route)) return;
     const boundary = nearest.width / 2 + CONFIG.track.wallMargin;
     if (Math.abs(nearest.lateral) <= boundary) return;
     const fx = Math.sin(this.heading);

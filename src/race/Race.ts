@@ -328,7 +328,9 @@ export class Race {
     // only Race knows about (M9). The kart tumbles for ~1 s meanwhile.
     if (kart.justFell) this.planRespawn(kart, state, karts, track);
 
-    const nearest = track.nearest(kart.x, kart.z, state.nearestHint);
+    // Height matters on bridge tracks (M11): without it a kart on the upper
+    // road could re-associate with the lower road at the crossing.
+    const nearest = track.nearest(kart.x, kart.z, state.nearestHint, kart.y);
     state.nearestHint = nearest.index;
 
     // Containment self-check (M9, see getters above). Dev/test builds only:
@@ -343,7 +345,7 @@ export class Race {
       !kart.respawning
     ) {
       const boundary = nearest.width / 2 + CONFIG.track.wallMargin;
-      if (track.wallAt(nearest.t) && Math.abs(nearest.lateral) > boundary + 0.5) {
+      if (track.wallAt(nearest.t, nearest.route) && Math.abs(nearest.lateral) > boundary + 0.5) {
         this.escapeTicks++;
         this.worstOvershootU = Math.max(this.worstOvershootU, Math.abs(nearest.lateral) - boundary);
       }
@@ -383,11 +385,16 @@ export class Race {
   }
 
   /**
-   * Respawn planning (M9): the kart reappears on the centre line of the last
-   * checkpoint segment it passed, at least `respawnPullbackU` behind the fall
-   * point, nudged forward until it does not overlap another kart. Because the
-   * LapTracker only advances on signed forward movement, falling can never
+   * Respawn planning (M9, M11): the kart reappears on the centre line of the
+   * last checkpoint segment it passed, at least `respawnPullbackU` behind the
+   * fall point, nudged forward until it does not overlap another kart. Because
+   * the LapTracker only advances on signed forward movement, falling can never
    * have advanced a checkpoint or lap.
+   *
+   * M11: a kart that fell on a branch respawns on that branch - the pull-back
+   * runs along the branch, and the main-loop checkpoint candidate is skipped
+   * (its arc position is main-loop geometry, which need not even be inside
+   * the join window).
    */
   private planRespawn(
     kart: Kart,
@@ -398,34 +405,43 @@ export class Race {
     const n = state.tracker.checkpointCount;
     const lastCp = (state.tracker.nextCheckpoint - 1 + n) % n;
     const cpT = lastCp / n;
-    const pullbackT = mod1(kart.fallT - CONFIG.fall.respawnPullbackU / track.lengthU);
-    // Whichever candidate sits further behind the fall point wins.
-    const t =
-      circularDelta(cpT, kart.fallT) >= circularDelta(pullbackT, kart.fallT) ? cpT : pullbackT;
+    const back = track.pullBack(kart.fallT, kart.routeIndex, CONFIG.fall.respawnPullbackU);
+    let t: number;
+    let route: number;
+    if (kart.routeIndex > 0) {
+      t = back.t;
+      route = back.route;
+    } else {
+      const pullbackT = back.t;
+      // Whichever candidate sits further behind the fall point wins.
+      t = circularDelta(cpT, kart.fallT) >= circularDelta(pullbackT, kart.fallT) ? cpT : pullbackT;
+      route = 0;
+    }
 
     const step = CONFIG.fall.respawnClearRadiusU / track.lengthU;
     let respawnT = t;
-    for (let i = 0; i < 20 && this.respawnOverlaps(respawnT, karts, kart, track); i++) {
+    for (let i = 0; i < 20 && this.respawnOverlaps(respawnT, route, karts, kart, track); i++) {
       respawnT = mod1(respawnT + step);
     }
 
-    const p = track.pointAt(respawnT);
+    const p = track.pointAt(respawnT, route);
     const heading = Math.atan2(p.tangent.x, p.tangent.z);
     // The respawn point can sit half a lap from the kart's hint, so the
     // hinted search would discard it as stale and go global - ask for the
     // global nearest directly, with height so crossing sections resolve.
     const nearest = track.nearest(p.pos.x, p.pos.z, undefined, p.pos.y);
-    kart.setRespawnPoint(p.pos.x, p.pos.y, p.pos.z, heading, nearest.index);
+    kart.setRespawnPoint(p.pos.x, p.pos.y, p.pos.z, heading, nearest.index, nearest.route);
   }
 
   /** True when a kart would spawn on top of the point at arc position t. */
   private respawnOverlaps(
     t: number,
+    route: number,
     karts: readonly Kart[],
     self: Kart,
     track: TrackQuery,
   ): boolean {
-    const p = track.pointAt(t);
+    const p = track.pointAt(t, route);
     const r = CONFIG.fall.respawnClearRadiusU;
     for (const other of karts) {
       if (other === self || other.respawning) continue;

@@ -73,7 +73,7 @@ export function planBarriers(
           : 1;
       out.push({
         x: p.pos.x + p.normal.x * lateral,
-        y: surfaceHeightAt(surface, { pos: p.pos, width: p.width, lateral }),
+        y: surfaceHeightAt(surface, { pos: p.pos, width: p.width, lateral, bank: p.bank }),
         z: p.pos.z + p.normal.z * lateral,
         heading: Math.atan2(p.tangent.x, p.tangent.z),
         side,

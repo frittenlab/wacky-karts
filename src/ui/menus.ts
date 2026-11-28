@@ -136,8 +136,8 @@ export class SetupScreen {
   private readonly startRow: HTMLElement;
   private readonly preview: HTMLCanvasElement;
   private readonly previewCtx: CanvasRenderingContext2D | null;
-  /** Centerline samples per track, for the minimap preview. */
-  private readonly paths: readonly { x: number; z: number }[][];
+  /** Centerline sample paths per track - main loop plus branches (M11). */
+  private readonly paths: readonly { x: number; y: number; z: number }[][][];
 
   private mode: 'single' | 'gp' = 'single';
   private cursor = 0;
@@ -153,7 +153,13 @@ export class SetupScreen {
   ) {
     this.paths = tracks.map((def) => {
       const spline = new Spline(def.points, 16);
-      return spline.samples.map((s) => ({ x: s.pos.x, z: s.pos.z }));
+      const paths = [spline.samples.map((s) => ({ x: s.pos.x, y: s.pos.y, z: s.pos.z }))];
+      // Alt-route branches (M11): open splines, drawn as dimmer lines.
+      for (const alt of def.altRoutes ?? []) {
+        const branch = new Spline(alt.points, 16, false);
+        paths.push(branch.samples.map((s) => ({ x: s.pos.x, y: s.pos.y, z: s.pos.z })));
+      }
+      return paths;
     });
 
     this.root = document.createElement('div');
@@ -318,15 +324,16 @@ export class SetupScreen {
     if (!ctx) return;
     const size = this.preview.width;
     ctx.clearRect(0, 0, size, size);
-    const path = this.paths[this.trackIndex]!;
+    const paths = this.paths[this.trackIndex]!;
     const def = this.tracks[this.trackIndex]!;
-    if (path.length < 2) return;
+    if (paths.length === 0 || paths[0]!.length < 2) return;
 
+    // Fit the main loop and every branch into the canvas at one scale.
     let minX = Infinity;
     let maxX = -Infinity;
     let minZ = Infinity;
     let maxZ = -Infinity;
-    for (const p of path) {
+    for (const p of paths.flat()) {
       minX = Math.min(minX, p.x);
       maxX = Math.max(maxX, p.x);
       minZ = Math.min(minZ, p.z);
@@ -341,26 +348,59 @@ export class SetupScreen {
       y: size / 2 + (p.z - cz) * scale,
     });
 
+    // Height-sorted segments across all paths (M11): where the layout
+    // crosses itself the upper roadway draws over the lower one. The main
+    // loop is index 0 (closed); branches are open and drawn slightly dimmer
+    // so the fork reads as a shortcut.
+    const segments: {
+      ax: number;
+      ay: number;
+      bx: number;
+      by: number;
+      y: number;
+      main: boolean;
+    }[] = [];
+    paths.forEach((path, pathIdx) => {
+      const count = pathIdx === 0 ? path.length : path.length - 1;
+      for (let i = 0; i < count; i++) {
+        const a = path[i]!;
+        const b = path[(i + 1) % path.length]!;
+        const ca = toCanvas(a);
+        const cb = toCanvas(b);
+        segments.push({
+          ax: ca.x,
+          ay: ca.y,
+          bx: cb.x,
+          by: cb.y,
+          y: Math.min(a.y, b.y),
+          main: pathIdx === 0,
+        });
+      }
+    });
+    segments.sort((p, q) => p.y - q.y);
+
     // Road band, then a bright centerline in the track accent colour.
     ctx.lineJoin = 'round';
-    for (const [width, color] of [
-      [10, 'rgba(255, 255, 255, 0.25)'],
-      [4, `#${def.theme.accentColor.toString(16).padStart(6, '0')}`],
+    ctx.lineCap = 'round';
+    for (const [width, mainColor, branchColor] of [
+      [10, 'rgba(255, 255, 255, 0.25)', 'rgba(255, 255, 255, 0.16)'],
+      [4, `#${def.theme.accentColor.toString(16).padStart(6, '0')}`, 'rgba(255, 255, 255, 0.45)'],
     ] as const) {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.beginPath();
-      path.forEach((p, i) => {
-        const c = toCanvas(p);
-        if (i === 0) ctx.moveTo(c.x, c.y);
-        else ctx.lineTo(c.x, c.y);
-      });
-      ctx.closePath();
-      ctx.stroke();
+      for (const main of [true, false]) {
+        ctx.strokeStyle = main ? mainColor : branchColor;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        for (const seg of segments) {
+          if (seg.main !== main) continue;
+          ctx.moveTo(seg.ax, seg.ay);
+          ctx.lineTo(seg.bx, seg.by);
+        }
+        ctx.stroke();
+      }
     }
 
-    // Start line: a white dot at the path origin.
-    const first = toCanvas(path[0]!);
+    // Start line: a white dot at the main path origin.
+    const first = toCanvas(paths[0]![0]!);
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.arc(first.x, first.y, 4, 0, Math.PI * 2);
