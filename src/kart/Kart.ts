@@ -499,11 +499,13 @@ export class Kart {
       this.y = surfaceY;
 
       // Jump ramps: launch when entering the lip zone (latched, so a kart
-      // sitting on the lip does not re-launch every tick).
+      // sitting on the lip does not re-launch every tick), and only with
+      // enough speed - a standstill kart must not hop off the minVy floor
+      // (M9).
       const inRamp =
         track.jumpRampAt(nearest.t) &&
         Math.abs(nearest.lateral) <= roadHalfNow * CONFIG.ramps.widthFrac;
-      if (inRamp && !this.wasInRampZone) {
+      if (inRamp && !this.wasInRampZone && Math.abs(this.speed) >= CONFIG.ramps.minLaunchSpeed) {
         this.vy = clamp(
           Math.abs(this.speed) * CONFIG.ramps.launchFactor,
           CONFIG.ramps.minVy,

@@ -122,14 +122,27 @@ describe('jump ramps (§4.4)', () => {
     expect(Math.abs(kart.y)).toBeLessThan(0.01);
   });
 
-  it('does not re-launch while the kart sits on the lip', () => {
+  it('does not launch from a standstill on the lip (M9 min launch speed)', () => {
     const track = makeTrack();
     const kart = kartAt(track, RAMP_T, 0, 0);
     kart.update(DT, NEUTRAL, track);
-    expect(kart.justLaunched).toBe(true);
-    // Standing on the lip: no further launches while in the zone.
+    expect(kart.justLaunched).toBe(false);
+    expect(kart.airborne).toBe(false);
+    // Stays on the road surface (flat oval: y = 0).
+    expect(Math.abs(kart.y)).toBeLessThan(0.01);
+  });
+
+  it('does not launch after entering the zone below the launch speed', () => {
+    const track = makeTrack();
+    const kart = kartAt(track, RAMP_T, 0, 5); // inside the zone, too slow
     kart.update(DT, NEUTRAL, track);
     expect(kart.justLaunched).toBe(false);
+    // Fast enough now, but the zone entry already latched: no launch
+    // while the kart remains inside the zone.
+    kart.speed = 20;
+    kart.update(DT, NEUTRAL, track);
+    expect(kart.justLaunched).toBe(false);
+    expect(kart.airborne).toBe(false);
   });
 });
 

@@ -232,9 +232,9 @@ describe('M9 containment (PLAN.md §7)', () => {
         const surface = def.offroadSurface ?? DECK_SURFACE;
         for (let i = 0; i < spline.samples.length; i++) {
           const s = spline.samples[i]!;
-          // Ramp lips launch the kart even from standstill (minVy); landing
-          // behaviour is covered by the ramp test below.
-          if (track.jumpRampAt(s.t)) continue;
+          // Ramp-lip samples are covered too: below minLaunchSpeed the
+          // kart stays grounded on the lip (M9); landing behaviour is
+          // covered by the ramp test in kartZones.test.ts.
           const heading = Math.atan2(s.tangent.x, s.tangent.z);
           // On the centre line, and in the runoff: as deep as the wall
           // allows on walled sections, but inside the fall lip (road edge +

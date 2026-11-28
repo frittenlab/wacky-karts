@@ -331,8 +331,17 @@ export class Race {
     const nearest = track.nearest(kart.x, kart.z, state.nearestHint);
     state.nearestHint = nearest.index;
 
-    // Containment self-check (M9, see getters above).
-    if (!kart.falling && !kart.respawning) {
+    // Containment self-check (M9, see getters above). Dev/test builds only:
+    // Vite statically replaces import.meta.env.DEV / MODE, so esbuild's
+    // minifier dead-code eliminates the block from production bundles
+    // (vitest runs with MODE === 'test', the Playwright dev server with
+    // DEV). Falling / respawning karts are exempt: they are outside the
+    // boundary by design while tumbling or being rescued.
+    if (
+      (import.meta.env.DEV || import.meta.env.MODE === 'test') &&
+      !kart.falling &&
+      !kart.respawning
+    ) {
       const boundary = nearest.width / 2 + CONFIG.track.wallMargin;
       if (track.wallAt(nearest.t) && Math.abs(nearest.lateral) > boundary + 0.5) {
         this.escapeTicks++;

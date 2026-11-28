@@ -265,6 +265,12 @@ export const CONFIG = {
     launchFactor: 0.32,
     minVy: 2.5,
     maxVy: 11,
+    /**
+     * Speed needed to launch at all (M9): below this the minVy clamp would
+     * fake a jump out of a standstill or slow crawl. 2.5 / 0.32 ~ 7.8, so
+     * at the threshold the clamp is already a no-op.
+     */
+    minLaunchSpeed: 8,
     /** Physics trigger-zone length along the track (u). */
     zoneLength: 4,
     /** Ramp width as a fraction of the road width. */

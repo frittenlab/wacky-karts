@@ -72,6 +72,20 @@ Format: one line of context, one line of decision.
   backward teleports can now never pass a checkpoint; forward teleports
   (cutting) still advance at most one, unchanged.
 
+- **Context:** Two M9 follow-ups. (1) The containment y-match probe had to
+  skip ramp-lip samples because a kart placed there launched "even from
+  standstill" - initially classified a test artifact, but it is a game bug:
+  launch `vy` clamps to `ramps.minVy`, so any kart entering the lip zone
+  below `minVy / launchFactor` (~7.8 u/s) got a fake full-height jump.
+  (2) The Race containment self-check ran every tick in production builds.
+  **Decision:** (1) ramps now require `|speed| >= ramps.minLaunchSpeed`
+  (8 u/s, just above the clamp's no-op point) to launch at all; the y-match
+  test covers ramp samples. (2) The per-tick self-check is gated on
+  `import.meta.env.DEV || import.meta.env.MODE === 'test'` (vitest runs
+  MODE === 'test', the Playwright dev server runs DEV), so Vite's static
+  define replacement plus esbuild dead-code elimination strips it from
+  `vite build` output; `window.__game` was already DEV-gated in `main.ts`.
+
 ## M8 - Polish
 
 - **Context:** A full 8-kart roster allocated ~64 geometries and 24
