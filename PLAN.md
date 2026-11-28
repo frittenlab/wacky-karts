@@ -195,7 +195,7 @@ The three tracks must have **clearly different layouts**: different shapes on th
 | 2   | **Dune Canyon** | Medium     | **Winding canyon** with strong elevation: a climb after the start, then a long descent with 2–3 jumps. A **split route**: a wide, safe path on the canyon floor and a narrow, shorter ledge along the cliff with no outer wall; both rejoin. A tunnel through a rock arch. Hazards: sand pits (off-road × 0.4) and tumbleweeds that roll across the road. Shortcut: a ramp over a gap that cuts a corner if hit with a boost. |
 | 3   | **Neon Skyway** | Hard       | **Longest and most technical** layout: tight hairpins, chicanes, sections without walls (falling off = respawn after 1.5 s with a speed penalty). A **banked spiral** climbing upwards, then a fast drop. A **gap jump** with a boost pad and ramp. Hazard: moving barriers or laser gates that open and close in a rhythm. Finale: a long, slightly banked last curve back to the start gantry.                              |
 
-- Every track has 3 laps and takes about 50–80 s per lap for a good player. Neon Skyway may go up to 90 s.
+- Every track has 3 laps. Lap times for a good player rise with difficulty: about 50 s on Meadow Loop, 60 s on Dune Canyon and 70 s on Neon Skyway (overall range 45–80 s).
 - Minimum corner radius must be drivable at full speed with a drift (validate in tests).
 - `TrackBuilder` generates the road mesh (extruded ribbon along the spline, with banking), curbs, walls, bridges, tunnels and decoration.
 - **Start/finish gantry** at checkpoint 0, placed and rotated from the track data (perpendicular to the track), never by hand:

@@ -55,6 +55,13 @@ export interface TrackQuery {
    * the branch start.
    */
   pullBack(t: number, route: number, distU: number): { t: number; route: number };
+  /**
+   * Drivable-patch height of the sample `offset` steps along the route
+   * from a query's sample, at (x, z): reads the flanking sample directly,
+   * without re-associating (the surface is piecewise per sample, M11).
+   * Null when the offset runs off an open branch's end.
+   */
+  patchSurfaceAt(n: RoutedNearest, x: number, z: number, offset: number): number | null;
 }
 
 export interface KartOptions {
@@ -315,9 +322,13 @@ export class Kart {
   /**
    * Place the kart (e.g. on the start grid) without interpolating.
    * `nearestIndex` seeds the track-section hint so the first tick after
-   * placement does not need a global nearest rescan (M9).
+   * placement does not need a global nearest rescan (M9). The default -1
+   * means no hint: the first query then runs the global route-aware scan,
+   * which associates a kart placed on an alternative route correctly
+   * (M11) - a hard-coded main-route sample 0 would pin a branch spawn to
+   * the main loop.
    */
-  resetTo(x: number, y: number, z: number, heading: number, nearestIndex = 0): void {
+  resetTo(x: number, y: number, z: number, heading: number, nearestIndex = -1): void {
     this.x = x;
     this.y = y;
     this.z = z;

@@ -32,12 +32,15 @@ const MAIN_POINTS = [
   { x: 302, y: 4.5, z: -43, width: 16, bank: 0.25 },
   { x: 264, y: 5.5, z: 18, width: 15, bank: 0.2 },
   { x: 210, y: 6.2, z: 62, width: 15, bank: 0.15 },
-  // Upper switchbacks: winding west along the canyon top.
-  { x: 148, y: 6.8, z: 86, width: 14 },
-  { x: 92, y: 7.2, z: 56, width: 14, bank: 0.2 },
-  { x: 37, y: 7.6, z: 96, width: 14, bank: -0.2 },
-  { x: -25, y: 8, z: 62, width: 14, bank: 0.2 },
-  { x: -86, y: 8.2, z: 98, width: 14, bank: -0.15 },
+  // Upper switchbacks: winding west along the canyon top. M11 tuning:
+  // six zigs (was five) with a deeper swing add length and scrub speed
+  // so a good lap lands on the §4.4 ~60 s target.
+  { x: 160, y: 6.6, z: 60, width: 14, bank: 0.15 },
+  { x: 112, y: 6.9, z: 94, width: 14, bank: -0.15 },
+  { x: 64, y: 7.2, z: 60, width: 14, bank: 0.15 },
+  { x: 16, y: 7.5, z: 94, width: 14, bank: -0.15 },
+  { x: -32, y: 7.8, z: 60, width: 14, bank: 0.15 },
+  { x: -80, y: 8, z: 94, width: 14, bank: -0.1 },
   // High traverse; the rock-arch tunnel covers the middle of this leg.
   { x: -160, y: 8.2, z: 105, width: 14 },
   { x: -228, y: 8, z: 83, width: 14 },
@@ -141,24 +144,25 @@ function build(): TrackDef {
       // Feeds descent ramp 1 for a long flight down the west wall.
       { t: tNear(spline, -267, 8) },
       // Just past the shortcut merge; rewards both routes.
-      { t: tNear(spline, 166, 77) },
+      { t: tNear(spline, 178, 58) },
     ],
     jumpRamps: [{ t: tNear(spline, -267, -30) }, { t: tNear(spline, -190, -148) }],
     noWallRanges: [],
     hazards: [
-      // Sand drifts across the winding upper section. Both sit outside
+      // Sand drifts across the winding upper section. All sit outside
       // the branches' join windows: sand zones are main-route arc ranges
       // and would falsely slow branch karts inside a window.
       { kind: 'sand', t: tNear(spline, 64, 75), widthFrac: 0.5 },
+      { kind: 'sand', t: tNear(spline, 16, 94), widthFrac: 0.5 },
       { kind: 'sand', t: tNear(spline, -64, 90), widthFrac: 0.5 },
       // Tumbleweeds: the start straight and both switchback crests.
       { kind: 'tumbleweed', t: tNear(spline, 96, -184), phase: 0 },
-      { kind: 'tumbleweed', t: tNear(spline, 37, 96), phase: 0.35 },
-      { kind: 'tumbleweed', t: tNear(spline, -25, 62), phase: 0.7 },
+      { kind: 'tumbleweed', t: tNear(spline, 16, 94), phase: 0.35 },
+      { kind: 'tumbleweed', t: tNear(spline, -32, 60), phase: 0.7 },
     ],
     altRoutes: [gapJump, ledge],
     // Rock arch over the high traverse (render look, §4.4).
-    tunnels: [{ from: tNear(spline, -128, 103), to: tNear(spline, -193, 91) }],
+    tunnels: [{ from: tNear(spline, -128, 103), to: tNear(spline, -193, 94) }],
     points: MAIN_POINTS,
     theme: {
       skyColor: 0xf0c896,

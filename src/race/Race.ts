@@ -350,7 +350,21 @@ export class Race {
         this.worstOvershootU = Math.max(this.worstOvershootU, Math.abs(nearest.lateral) - boundary);
       }
       if (!kart.airborne) {
-        const gap = Math.abs(kart.y - surfaceHeightAt(track.offroadSurface, nearest));
+        let gap = Math.abs(kart.y - surfaceHeightAt(track.offroadSurface, nearest));
+        if (gap > 0.5) {
+          // The drivable surface is piecewise - one patch per spline
+          // sample. Where a steep off-road blend meets tight curvature,
+          // adjacent patches differ by more than the tolerance and a
+          // kart crossing the patch boundary matches either side for a
+          // tick (M11 upper switchbacks), with the ground clamp's y
+          // feedback dithering the sample choice exactly on the
+          // cost-equidistant boundary. Accept either neighbour patch;
+          // only a kart standing on no nearby patch is off the surface.
+          for (const step of [-1, 1]) {
+            const patchY = track.patchSurfaceAt(nearest, kart.x, kart.z, step);
+            if (patchY !== null) gap = Math.min(gap, Math.abs(kart.y - patchY));
+          }
+        }
         if (gap > 0.5) {
           this.surfaceTicks++;
           this.worstSurfaceGapU = Math.max(this.worstSurfaceGapU, gap);

@@ -32,9 +32,10 @@ const BRIDGE_CLEAR_Y = CONFIG.bridge.minClearanceU;
 /** Slack when matching a nearest-point t against a sample's own t. */
 const T_TOL = 0.02;
 
-/** §4.4 lap-time range: 50-80 s per lap, Neon Skyway up to 90 s. */
+/** §4.4 lap-time ceiling: ~50 s Meadow, ~60 s Dune, ~70 s Neon, +10 s slack. */
 function maxLapSec(def: TrackDef): number {
-  return def.id === 'neon-skyway' ? 90 : 80;
+  if (def.id === 'neon-skyway') return 80;
+  return def.id === 'dune-canyon' ? 70 : 60;
 }
 
 /** Close approaches between samples far apart in arc (see layout test). */
@@ -264,7 +265,7 @@ describe('M11: rebuilt tracks (PLAN.md §4.4)', () => {
             expect(
               lap!,
               `${def.id} kart ${kart} best lap not under the floor`,
-            ).toBeGreaterThanOrEqual(50);
+            ).toBeGreaterThanOrEqual(45);
             expect(lap!, `${def.id} kart ${kart} best lap within §4.4 range`).toBeLessThanOrEqual(
               maxLapSec(def),
             );

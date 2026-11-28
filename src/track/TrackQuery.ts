@@ -3,7 +3,7 @@ import { CONFIG } from '../config';
 import { Spline } from './spline';
 import type { NearestPoint, TrackPoint } from './spline';
 import type { TrackDef } from './TrackDef';
-import { DECK_SURFACE } from './surface';
+import { DECK_SURFACE, surfaceHeightAt } from './surface';
 import type { OffroadSurface } from './TrackDef';
 
 /**
@@ -240,6 +240,38 @@ export class SplineTrackQuery implements TrackQuery {
   private onRoadRatio(n: RoutedNearest): number {
     const half = n.width / 2;
     return half > 0 ? Math.abs(n.lateral) / half : Infinity;
+  }
+
+  /**
+   * Drivable-patch height of the sample `offset` steps along the route
+   * from a query's sample, at (x, z) (M11). Reads the flanking sample's
+   * own geometry directly instead of re-associating: the surface is
+   * piecewise per sample, and a kart on a patch boundary legitimately
+   * matches either side, so containment checks must be able to see both.
+   * Null when the offset runs off an open branch's end.
+   */
+  patchSurfaceAt(n: RoutedNearest, x: number, z: number, offset: number): number | null {
+    for (let r = this.routes.length - 1; r >= 0; r--) {
+      const route = this.routes[r]!;
+      if (n.index < route.sampleOffset) continue;
+      const samples = route.spline.samples;
+      const count = samples.length;
+      const local = n.index - route.sampleOffset;
+      if (local < 0 || local >= count) return null;
+      const next = route.spline.closed
+        ? (((local + offset) % count) + count) % count
+        : local + offset;
+      if (next < 0 || next >= count) return null;
+      const s = samples[next]!;
+      const lateral = (x - s.pos.x) * s.normal.x + (z - s.pos.z) * s.normal.z;
+      return surfaceHeightAt(this.offroadSurface, {
+        pos: s.pos,
+        width: s.width,
+        lateral,
+        bank: s.bank,
+      });
+    }
+    return null;
   }
 
   /**

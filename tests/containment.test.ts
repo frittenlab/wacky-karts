@@ -359,7 +359,7 @@ describe('M9 containment (PLAN.md §7)', () => {
             }),
         );
         const items = new ItemSystem(def.itemBoxRows, spline, new Rng(77));
-        // §4.4 lap times run 50-80 s (up to 90 s on Neon Skyway); budget
+        // §4.4 lap times rise with difficulty (~50/60/70 s); budget
         // per-lap time plus countdown and traffic slack.
         const maxTicks = (def.laps * 95 + 60) * CONFIG.tickRateHz;
         let ticks = 0;

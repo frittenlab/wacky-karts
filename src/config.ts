@@ -540,6 +540,14 @@ export const CONFIG = {
     count: 150,
     /** Distance beyond the wall line where props may stand (u). */
     minClearance: 2,
+    /**
+     * A prop whose surface reaches within a kart body of the wall line
+     * (the graze probe's band, M11) is placed only where the wall is
+     * straighter than this curvature (1/u): a kart grinding the wall at
+     * off-road speed cannot follow a bend's inside wall, and projected
+     * lateral distances mislead on curves.
+     */
+    grazeBandMaxKappa: 1 / 60,
     /** Maximum lateral distance from the road centre-line (u). */
     maxLateral: 32,
     /** Scale range of a prop (uniform, per instance). */

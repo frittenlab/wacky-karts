@@ -41,6 +41,14 @@ export function barrierKindFor(scenery: TrackDef['scenery']): BarrierKind {
  * Plan barriers along both wall lines (skipping no-wall ranges) at
  * CONFIG.barriers.spacingU intervals, standing on the blended off-road
  * surface exactly where the physics wall clamps.
+ *
+ * The stride runs along the wall line, not the centre line: on the outside
+ * of a corner the wall sweeps (R + L) / R farther per centreline unit, so
+ * a uniform-t stride stretches the chain over tight corners and leaves
+ * wall uncovered (M11 corner retune). Each side walks a fine arc-position
+ * grid and places a barrier wherever its wall line has advanced
+ * `spacingU` since the last placement, so coverage is uniform in
+ * wall-arc terms on straights and corners alike.
  */
 export function planBarriers(
   def: Pick<TrackDef, 'noWallRanges' | 'offroadSurface' | 'scenery'>,
@@ -51,17 +59,32 @@ export function planBarriers(
 
   const surface: OffroadSurface = def.offroadSurface ?? { kind: 'deck' };
   const zones = trackZones(def, spline.totalLength);
-  const spacing = CONFIG.barriers.spacingU / spline.totalLength;
+  const spacingU = CONFIG.barriers.spacingU;
   const out: BarrierPlacement[] = [];
 
+  // Half-unit arc grid: fine enough that a placement never overshoots the
+  // spacing by more than the grid step (coverage stays well inside the
+  // containment test's tolerance).
+  const steps = Math.max(64, Math.ceil(spline.totalLength / 0.5));
   let i = 0;
-  for (let t = 0; t < 1; t += spacing) {
-    // Skip positions inside (or on the border of) a no-wall range: there is
-    // no wall - and no barrier - in the gaps.
-    if (zones.noWall.some((g) => tInRange(t, g))) continue;
-    const p = spline.getPointAt(t);
-    for (const side of [-1, 1] as const) {
+  for (const side of [-1, 1] as const) {
+    let lastX = 0;
+    let lastZ = 0;
+    let placed = false;
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps;
+      // Skip positions inside (or on the border of) a no-wall range: there
+      // is no wall - and no barrier - in the gaps. The chain restarts on
+      // the far side of the gap.
+      if (zones.noWall.some((g) => tInRange(t, g))) {
+        placed = false;
+        continue;
+      }
+      const p = spline.getPointAt(t);
       const lateral = side * (p.width / 2 + CONFIG.track.wallMargin);
+      const x = p.pos.x + p.normal.x * lateral;
+      const z = p.pos.z + p.normal.z * lateral;
+      if (placed && Math.hypot(x - lastX, z - lastZ) < spacingU) continue;
       // Deterministic per-index scale in the configured rock range; tyres
       // stay uniform (scale 1).
       const scale =
@@ -72,14 +95,17 @@ export function planBarriers(
               2
           : 1;
       out.push({
-        x: p.pos.x + p.normal.x * lateral,
+        x,
         y: surfaceHeightAt(surface, { pos: p.pos, width: p.width, lateral, bank: p.bank }),
-        z: p.pos.z + p.normal.z * lateral,
+        z,
         heading: Math.atan2(p.tangent.x, p.tangent.z),
         side,
         scale,
         t,
       });
+      lastX = x;
+      lastZ = z;
+      placed = true;
     }
   }
   return out;

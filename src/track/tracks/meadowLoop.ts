@@ -18,63 +18,73 @@ import { Spline } from '../spline';
  * exactly (the SplineTrackQuery constructor enforces the tolerance).
  */
 
+/**
+ * M11 tuning: lap-length targets per §4.4 are ~50 s (Meadow) / ~60 s
+ * (Dune) / ~70 s (Neon) for a good driver. Meadow ran ~70 s, so the
+ * straights and the oversized lobe curves were trimmed (~1849 u down to
+ * ~1.3k u) while keeping every signature feature and all corner radii
+ * above the drivable limit.
+ */
+
 /** Main-loop control points (travel order; point 0 is the start line). */
 const MAIN_POINTS = [
-  // Start straight (long, flat) heading east.
+  // Start straight (flat) heading east.
   { x: 0, y: 0, z: -102, width: 20 },
-  { x: 80, y: 0, z: -102, width: 20 },
-  { x: 150, y: 0.3, z: -100, width: 19 },
+  { x: 40, y: 0, z: -102, width: 20 },
+  { x: 80, y: 0.3, z: -100, width: 19 },
   // East sweeper north (banked left-hander), flowing into the S-bend
   // crest instead of reversing.
-  { x: 192, y: 0.8, z: -80, width: 18, bank: 0.25 },
-  { x: 214, y: 1.5, z: -42, width: 18, bank: 0.35 },
-  { x: 206, y: 2, z: -4, width: 17, bank: 0.2 },
-  { x: 192, y: 2.3, z: 30, width: 16 },
-  { x: 156, y: 2.5, z: 48, width: 16, bank: -0.2 },
-  // S-bend: right-hand dip down to the crossing approach.
-  { x: 112, y: 2.4, z: 44, width: 15 },
-  { x: 74, y: 2.2, z: 12, width: 15, bank: 0.2 },
-  { x: 34, y: 1.6, z: -8, width: 14 },
+  { x: 118, y: 0.8, z: -80, width: 18, bank: 0.25 },
+  { x: 134, y: 1.5, z: -46, width: 18, bank: 0.35 },
+  { x: 128, y: 2, z: -8, width: 17, bank: 0.2 },
+  { x: 118, y: 2.2, z: 18, width: 16 },
+  // S-bend: two-point crest (left), then a right-hand dip down to the
+  // crossing. Splitting the crest keeps the radius above the drivable
+  // limit at this scale.
+  { x: 100, y: 2.4, z: 34, width: 15, bank: -0.15 },
+  { x: 78, y: 2.5, z: 34, width: 15, bank: -0.2 },
+  { x: 56, y: 2.2, z: 14, width: 15, bank: 0.2 },
+  { x: 32, y: 1.6, z: -6, width: 14 },
   // Crossing, pass 1: under the bridge, heading north-west.
   { x: 0, y: 0.8, z: 0, width: 14 },
   // North-west leg, climbing into the top lobe.
-  { x: -38, y: 1.2, z: 30, width: 15 },
-  { x: -72, y: 2, z: 74, width: 15 },
-  { x: -124, y: 2.8, z: 96, width: 15 },
+  { x: -24, y: 1.2, z: 22, width: 15 },
+  { x: -48, y: 2, z: 46, width: 15 },
+  { x: -76, y: 2.8, z: 64, width: 15 },
   // Wide drift hairpin (banked left-hander).
-  { x: -182, y: 3, z: 106, width: 16, bank: -0.25 },
-  { x: -236, y: 3, z: 96, width: 16, bank: -0.3 },
-  { x: -268, y: 3, z: 56, width: 17, bank: -0.35 },
-  { x: -264, y: 3, z: 12, width: 17, bank: -0.3 },
-  { x: -230, y: 2.5, z: -16, width: 16, bank: -0.25 },
+  { x: -116, y: 3, z: 74, width: 16, bank: -0.25 },
+  { x: -148, y: 3, z: 64, width: 16, bank: -0.3 },
+  { x: -166, y: 3, z: 42, width: 17, bank: -0.35 },
+  { x: -162, y: 3, z: 13, width: 17, bank: -0.3 },
+  { x: -138, y: 2.5, z: -9, width: 16, bank: -0.25 },
   // Hairpin exit; bottom edge of the top lobe, heading east and rising
   // into the east curl (which bridges over the north-west leg).
-  { x: -180, y: 2, z: -18, width: 15 },
-  { x: -132, y: 2.5, z: -6, width: 15 },
-  { x: -96, y: 3.2, z: 8, width: 14 },
-  { x: -64, y: 4.4, z: 28, width: 14, bank: 0.25 },
-  { x: -28, y: 5.6, z: 52, width: 14, bank: 0.3 },
+  { x: -104, y: 2, z: -13, width: 15 },
+  { x: -74, y: 2.5, z: -4, width: 15 },
+  { x: -52, y: 3.6, z: 9, width: 14 },
+  { x: -34, y: 4.8, z: 23, width: 14, bank: 0.25 },
+  { x: -18, y: 5.8, z: 42, width: 14, bank: 0.3 },
   // East curl: banked right-hander that swings east, then around and
   // down onto the bridge (pass 2).
-  { x: 4, y: 6.2, z: 62, width: 14 },
-  { x: 36, y: 6.5, z: 54, width: 14, bank: 0.3 },
-  { x: 54, y: 6.8, z: 30, width: 14, bank: 0.3 },
-  { x: 46, y: 7, z: 10, width: 14, bank: 0.2 },
-  { x: 22, y: 7, z: 3, width: 14 },
+  { x: 4, y: 6.4, z: 54, width: 14 },
+  { x: 34, y: 6.7, z: 48, width: 14, bank: 0.3 },
+  { x: 50, y: 7, z: 26, width: 14, bank: 0.3 },
+  { x: 42, y: 7, z: 8, width: 14, bank: 0.2 },
+  { x: 20, y: 7, z: 2, width: 14 },
   // Crossing, pass 2: over the bridge, heading south-west.
   { x: 0, y: 7, z: 0, width: 14 },
   // Descend into the west carousel.
-  { x: -34, y: 5, z: -34, width: 15 },
-  { x: -78, y: 2.5, z: -62, width: 16 },
-  { x: -128, y: 1, z: -84, width: 17 },
-  { x: -178, y: 0.3, z: -100, width: 18, bank: -0.25 },
+  { x: -20, y: 5, z: -24, width: 15 },
+  { x: -50, y: 2.5, z: -48, width: 16 },
+  { x: -86, y: 1, z: -60, width: 17 },
+  { x: -118, y: 0.3, z: -72, width: 18, bank: -0.25 },
   // West carousel: broad left-hander back onto the start straight.
-  { x: -212, y: 0, z: -122, width: 18, bank: -0.35 },
-  { x: -208, y: 0, z: -152, width: 18, bank: -0.35 },
-  { x: -172, y: 0, z: -166, width: 18, bank: -0.25 },
-  { x: -128, y: 0, z: -158, width: 18 },
-  { x: -88, y: 0, z: -134, width: 19 },
-  { x: -52, y: 0, z: -110, width: 19 },
+  { x: -142, y: 0, z: -90, width: 18, bank: -0.35 },
+  { x: -138, y: 0, z: -116, width: 18, bank: -0.35 },
+  { x: -112, y: 0, z: -130, width: 18, bank: -0.25 },
+  { x: -80, y: 0, z: -122, width: 18 },
+  { x: -50, y: 0, z: -108, width: 19 },
+  { x: -24, y: 0, z: -101, width: 19 },
 ];
 
 /** Arc position of the XZ point nearest to the main spline. */
@@ -83,8 +93,8 @@ function tNear(spline: Spline, x: number, z: number): number {
 }
 
 /** Fork / rejoin anchors of the grass shortcut (XZ, on the main road). */
-const SHORTCUT_FORK = { x: -124, z: 96 };
-const SHORTCUT_REJOIN = { x: -180, z: -18 };
+const SHORTCUT_FORK = { x: -96, z: 70 };
+const SHORTCUT_REJOIN = { x: -120, z: -10 };
 
 function build(): TrackDef {
   const spline = new Spline(MAIN_POINTS, CONFIG.track.samplesPerSegment, true);
@@ -102,8 +112,8 @@ function build(): TrackDef {
     speedFactor: 0.5,
     points: [
       { x: forkP.pos.x, y: forkP.pos.y, z: forkP.pos.z, width: 11 },
-      { x: -196, y: 3, z: 66, width: 10 },
-      { x: -212, y: 3, z: 24, width: 10 },
+      { x: -140, y: 3, z: 44, width: 10 },
+      { x: -136, y: 3, z: 14, width: 10 },
       { x: rejoinP.pos.x, y: rejoinP.pos.y, z: rejoinP.pos.z, width: 11 },
     ],
   };
@@ -117,20 +127,20 @@ function build(): TrackDef {
     // Grass runoff blends down to the meadow floor (M9).
     offroadSurface: { kind: 'ground', y: 0 },
     itemBoxRows: [
-      { t: tNear(spline, 60, -102), count: 6 },
-      { t: tNear(spline, -124, 96), count: 5 },
-      { t: tNear(spline, -132, -6), count: 5 },
+      { t: tNear(spline, 40, -102), count: 6 },
+      { t: tNear(spline, -96, 70), count: 5 },
+      { t: tNear(spline, -104, -13), count: 5 },
     ],
-    boostPads: [{ t: tNear(spline, 110, -100) }, { t: tNear(spline, -158, -13) }],
+    boostPads: [{ t: tNear(spline, 70, -101) }, { t: tNear(spline, -150, 0) }],
     jumpRamps: [],
     noWallRanges: [],
     hazards: [
       // Hay bales on the sweeper, S-bend, hairpin and carousel insides.
-      { kind: 'bale', t: tNear(spline, 214, -42), lateral: 6 },
-      { kind: 'bale', t: tNear(spline, 74, 12), lateral: 6 },
-      { kind: 'bale', t: tNear(spline, -256, 56), lateral: 6 },
-      { kind: 'bale', t: tNear(spline, -252, 14), lateral: 6 },
-      { kind: 'bale', t: tNear(spline, -208, -152), lateral: 6 },
+      { kind: 'bale', t: tNear(spline, 134, -44), lateral: 6 },
+      { kind: 'bale', t: tNear(spline, 56, 14), lateral: 6 },
+      { kind: 'bale', t: tNear(spline, -164, 40), lateral: 6 },
+      { kind: 'bale', t: tNear(spline, -160, 12), lateral: 6 },
+      { kind: 'bale', t: tNear(spline, -136, -114), lateral: 6 },
     ],
     altRoutes: [shortcut],
     points: MAIN_POINTS,
