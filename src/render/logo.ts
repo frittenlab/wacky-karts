@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GAME_TITLE } from '../config';
+import { logoLayout, type MeasureChar } from './textfit';
 
 /**
  * The WACKY KARTS logo, drawn in code (PLAN.md §7 M13): bold italic
@@ -10,6 +11,11 @@ import { GAME_TITLE } from '../config';
  *
  * Wobble offsets are fixed tables, not runtime randomness: the logo is
  * deterministic everywhere it appears.
+ *
+ * M13 play-test fix: the layout comes from the pure logoLayout
+ * (render/textfit.ts), which shrinks the whole flag + wordmark block
+ * until it fits the canvas with at least 8% margin per side - the
+ * wordmark used to be cut off on narrow boards.
  */
 
 /** Per-letter lean (rad) and vertical offset (px at the reference size). */
@@ -34,37 +40,20 @@ function logoFont(sizePx: number): string {
 export function drawGameLogo(ctx: CanvasRenderingContext2D, width: number, height: number): void {
   ctx.clearRect(0, 0, width, height);
   const letters = GAME_TITLE.toUpperCase().split('');
-  const fontSize = height * 0.52;
+  // The layout is computed by the pure logoLayout (shared with the
+  // headless fit test); the ctx only supplies the font metrics.
+  const measure: MeasureChar = (ch, fontPx) => {
+    ctx.font = logoFont(fontPx);
+    return ctx.measureText(ch).width;
+  };
+  const layout = logoLayout(width, height, measure);
+  const { fontSize, letterSpacing, wordGap, flagSize, flagGap, textX } = layout;
   ctx.font = logoFont(fontSize);
   ctx.textBaseline = 'middle';
 
-  // Measure the wordmark so the flag + text centres as one block.
-  const letterSpacing = fontSize * 0.02;
-  const wordGap = fontSize * 0.35;
-  let textWidth = 0;
-  for (const ch of letters) {
-    textWidth += ctx.measureText(ch).width + (ch === ' ' ? wordGap : letterSpacing);
-  }
-  const flagSize = height * 0.44;
-  const flagGap = height * 0.12;
-  const total = flagSize + flagGap + textWidth;
-  if (total > width) {
-    // Narrow boards (banner cloth): text only, no flag.
-    drawWordmark(
-      ctx,
-      letters,
-      (width - textWidth) / 2,
-      height / 2,
-      fontSize,
-      letterSpacing,
-      wordGap,
-    );
-    return;
-  }
-
   // Checkered flag, slightly tilted, left of the wordmark.
   ctx.save();
-  ctx.translate((width - total) / 2 + flagSize / 2, height / 2);
+  ctx.translate(textX - flagGap - flagSize / 2, height / 2);
   ctx.rotate(-0.12);
   const cells = 4;
   const cell = flagSize / cells;
@@ -78,15 +67,7 @@ export function drawGameLogo(ctx: CanvasRenderingContext2D, width: number, heigh
   }
   ctx.restore();
 
-  drawWordmark(
-    ctx,
-    letters,
-    (width - total) / 2 + flagSize + flagGap,
-    height / 2,
-    fontSize,
-    letterSpacing,
-    wordGap,
-  );
+  drawWordmark(ctx, letters, textX, height / 2, fontSize, letterSpacing, wordGap);
 }
 
 function drawWordmark(

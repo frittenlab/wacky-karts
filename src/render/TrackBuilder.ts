@@ -5,6 +5,7 @@ import type { TrackDef, TrackTheme } from '../track/TrackDef';
 import { tInRange, trackZones, type TrackZones } from '../track/TrackQuery';
 import { DECK_SURFACE, surfaceHeightAt, type OffroadSurface } from '../track/surface';
 import { barrierKindFor, planBarriers } from '../track/barriers';
+import { makeCrossingCuts, type CrossingCutFn } from '../track/crossings';
 import { planGantry } from '../track/gantry';
 import { propGroundY } from '../track/scenery';
 import { planPillars } from '../track/solids';
@@ -26,15 +27,81 @@ import { buildFloraForTrack, buildSceneryForTrack } from './scenery';
  * float above or sink into the visible ground. M11 extends that rule to
  * the road and curb ribbons themselves: they follow the banked plane
  * `pos.y + lateral * tan(bank)`, exactly the surface physics drives on.
+ * M13 play-test fix: where a route runs over another (figure-8 bridges,
+ * branches below decks), the upper route's skirt, wall and girder quads
+ * are cut open over the lower road's corridor (track/crossings.ts) -
+ * visual only, like the M11 fork cuts.
  */
 
 type OffsetFn = (s: SplineSample) => number;
+
+/** Per-sample ribbon edge data, reused by the crossing cut (M13 fix). */
+interface RibbonEdge {
+  iOff: number;
+  oOff: number;
+  iy: number;
+  oy: number;
+}
+
+/**
+ * The owning road's banked surface level at a lateral offset, clamped
+ * to the tarmac (the on-road half of surfaceHeightAt, M11). The crossing
+ * cuts measure "clearly below" against this, not the centre-line y: on
+ * a banked bridge the edge structures (skirt, girder, wall) sit up to
+ * half-width x tan(bank) above the centre line, and a branch running
+ * under that edge is below the structure even when the centre lines
+ * are level (M13 fix, Meadow curl).
+ */
+function roadLevelY(s: SplineSample, offset: number): number {
+  const half = s.width / 2;
+  const lateral = Math.max(-half, Math.min(half, offset));
+  return s.pos.y + lateral * Math.tan(s.bank);
+}
+
+/**
+ * Crossing cut for one ribbon quad (M13 fix): the runoff skirt is a
+ * single wide strip per arc step, so a quad can slice a lower road's
+ * corridor even when both of its edge vertices sit outside it. Each
+ * quad is therefore tested at three lateral positions (inner, middle,
+ * outer) on both arc ends, against the quad's full y range.
+ */
+function ribbonQuadBlocked(
+  spline: Spline,
+  i: number,
+  edges: readonly RibbonEdge[],
+  blocked: CrossingCutFn,
+): boolean {
+  const n = spline.samples.length;
+  const j = (i + 1) % n;
+  const e0 = edges[i]!;
+  const e1 = edges[j]!;
+  const yLo = Math.min(e0.iy, e0.oy, e1.iy, e1.oy);
+  const yHi = Math.max(e0.iy, e0.oy, e1.iy, e1.oy);
+  // The owning road's level at the structure's lateral position
+  // (banked surface, clamped to the tarmac) - not the centre-line y.
+  const roadY = Math.max(
+    roadLevelY(spline.samples[i]!, e0.iOff),
+    roadLevelY(spline.samples[j]!, e1.iOff),
+  );
+  for (const [s, e] of [
+    [spline.samples[i]!, e0],
+    [spline.samples[j]!, e1],
+  ] as const) {
+    for (const off of [e.iOff, (e.iOff + e.oOff) / 2, e.oOff]) {
+      const x = s.pos.x + s.normal.x * off;
+      const z = s.pos.z + s.normal.z * off;
+      if (blocked(x, z, yLo, yHi, roadY)) return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Extrude a horizontal ribbon between two lateral offsets along the spline.
  * `yAt` overrides the default flat height (`sample.y + yOffset`) per vertex;
  * the road, curbs and skirt all pass the banked `surfaceHeightAt` here so
- * the visible surface is exactly the drivable one (M9/M11).
+ * the visible surface is exactly the drivable one (M9/M11). `blocked` skips
+ * quads that pass through a lower roadway's kart corridor (M13 fix).
  */
 function buildRibbon(
   spline: Spline,
@@ -44,12 +111,14 @@ function buildRibbon(
   material: THREE.Material,
   colorFn?: (s: SplineSample) => number,
   yAt?: (s: SplineSample, offset: number) => number,
+  blocked?: CrossingCutFn,
 ): THREE.Mesh {
   const n = spline.samples.length;
   const positions = new Float32Array(n * 2 * 3);
   const uvs = new Float32Array(n * 2 * 2);
   const colors = colorFn ? new Float32Array(n * 2 * 3) : undefined;
   const tmp = new THREE.Color();
+  const edges: RibbonEdge[] = [];
 
   for (let i = 0; i < n; i++) {
     const s = spline.samples[i]!;
@@ -67,12 +136,14 @@ function buildRibbon(
       tmp.set(colorFn(s));
       colors.set([tmp.r, tmp.g, tmp.b, tmp.r, tmp.g, tmp.b], i * 6);
     }
+    edges.push({ iOff, oOff, iy, oy });
   }
 
   const indices: number[] = [];
   // Open splines (alt-route branches, M11) do not wrap last -> first.
   const segs = spline.closed ? n : n - 1;
   for (let i = 0; i < segs; i++) {
+    if (blocked && ribbonQuadBlocked(spline, i, edges, blocked)) continue;
     const a = i * 2;
     const b = i * 2 + 1;
     const c = ((i + 1) % n) * 2;
@@ -96,8 +167,10 @@ function buildRibbon(
  * Vertical wall ribbon standing on a lateral offset line. `baseY` (default:
  * road height) lets ground tracks drop the wall base onto the terrain at
  * the boundary. `blocked` skips quads whose wall line crosses another
- * route's roadway (alt-route fork openings, M11) - physics keeps karts on
- * their own route's walls, so the cut is purely visual.
+ * route's roadway - the height-blind fork openings (M11) and, with the
+ * track-wide crossing cuts, quads slicing a lower road's corridor at an
+ * over/under (M13 fix) - physics keeps karts on their own route's walls,
+ * so the cuts are purely visual.
  */
 function buildWall(
   spline: Spline,
@@ -106,7 +179,7 @@ function buildWall(
   /** Skip wall quads inside these arc ranges (no-wall gaps, §4.4). */
   gaps: readonly { from: number; to: number }[],
   baseY: (s: SplineSample) => number = (s) => s.pos.y,
-  blocked?: (x: number, z: number) => boolean,
+  blocked?: CrossingCutFn,
 ): THREE.Mesh {
   const n = spline.samples.length;
   const h = CONFIG.track.wallHeight;
@@ -123,7 +196,14 @@ function buildWall(
     const z1 = s.pos.z + s.normal.z * offset(s);
     const x2 = s2.pos.x + s2.normal.x * offset(s2);
     const z2 = s2.pos.z + s2.normal.z * offset(s2);
-    if (blocked && (blocked(x1, z1) || blocked(x2, z2))) continue;
+    if (blocked) {
+      const y1 = baseY(s);
+      const y2 = baseY(s2);
+      // Owning road level at the wall's lateral position (banked
+      // surface, clamped to the tarmac), not the centre-line y.
+      const roadY = Math.max(roadLevelY(s, offset(s)), roadLevelY(s2, offset(s2)));
+      if (blocked(x1, z1, y1, y1 + h, roadY) || blocked(x2, z2, y2, y2 + h, roadY)) continue;
+    }
     for (const [sample, x, z] of [
       [s, x1, z1],
       [s2, x2, z2],
@@ -297,13 +377,16 @@ function buildStartLine(spline: Spline, material: THREE.Material): THREE.Mesh {
  * the main loop and, with `yEpsilon`, for alt-route branches: branches sit
  * a hair above the main road at the fork/rejoin seams so the overlap never
  * z-fights. `others` lists the routes whose roadways cut openings into
- * this route's walls (fork entrances) and block edge-light posts.
+ * this route's walls (fork entrances) and block edge-light posts. `cuts`
+ * is the track-wide over/under crossing cut (M13 fix), shared by every
+ * route so bridged embankments open over the roads below them.
  */
 function buildRoadway(
   spline: Spline,
   zones: TrackZones,
   surface: OffroadSurface,
   theme: TrackTheme,
+  cuts: CrossingCutFn,
   others: readonly Spline[] = [],
   yEpsilon = 0,
 ): THREE.Group {
@@ -354,28 +437,33 @@ function buildRoadway(
   });
   const cw = CONFIG.track.curbWidth;
   const wallOff = (s: SplineSample): number => half(s) + CONFIG.track.wallMargin;
-  group.add(
-    buildRibbon(
-      spline,
-      (s) => half(s) + cw,
-      wallOff,
-      0,
-      skirtMat,
-      undefined,
-      (s, off) => surfY(s, off) + 0.015 + yEpsilon,
-    ),
+  // M13 fix: skirt quads that would drape through a lower roadway's
+  // kart corridor are dropped, so the road under a bridge stays visible
+  // and nothing green slices through it.
+  const skirtR = buildRibbon(
+    spline,
+    (s) => half(s) + cw,
+    wallOff,
+    0,
+    skirtMat,
+    undefined,
+    (s, off) => surfY(s, off) + 0.015 + yEpsilon,
+    cuts,
   );
-  group.add(
-    buildRibbon(
-      spline,
-      (s) => -wallOff(s),
-      (s) => -half(s) - cw,
-      0,
-      skirtMat,
-      undefined,
-      (s, off) => surfY(s, off) + 0.015 + yEpsilon,
-    ),
+  skirtR.name = 'skirt';
+  group.add(skirtR);
+  const skirtL = buildRibbon(
+    spline,
+    (s) => -wallOff(s),
+    (s) => -half(s) - cw,
+    0,
+    skirtMat,
+    undefined,
+    (s, off) => surfY(s, off) + 0.015 + yEpsilon,
+    cuts,
   );
+  skirtL.name = 'skirt';
+  group.add(skirtL);
 
   // Curbs (alternating vertex colors; emissive glow on night tracks, M9).
   const curbMat = new THREE.MeshStandardMaterial({
@@ -414,7 +502,8 @@ function buildRoadway(
   // no-wall sections (§4.4). Ground tracks drop the wall base onto the
   // terrain at the boundary (M9); night tracks get a faint glow. Where
   // another route's road crosses the wall line (fork entrances), the quad
-  // is cut so the branch stays drivable-looking (M11).
+  // is cut so the branch stays drivable-looking (M11); the M13 crossing
+  // cut additionally drops quads that slice a lower road's corridor.
   const wallMat = new THREE.MeshStandardMaterial({
     color: theme.wallColor,
     roughness: 0.9,
@@ -422,19 +511,28 @@ function buildRoadway(
     emissive: theme.night ? theme.accentColor : 0x000000,
     emissiveIntensity: theme.night ? CONFIG.markings.nightWallGlow : 0,
   });
-  group.add(
-    buildWall(spline, wallOff, wallMat, zones.noWall, (s) => surfY(s, wallOff(s)), onOtherRoad),
+  const wallBlocked: CrossingCutFn = (x, z, yLo, yHi, roadY) =>
+    (onOtherRoad?.(x, z) ?? false) || cuts(x, z, yLo, yHi, roadY);
+  const wallR = buildWall(
+    spline,
+    wallOff,
+    wallMat,
+    zones.noWall,
+    (s) => surfY(s, wallOff(s)),
+    wallBlocked,
   );
-  group.add(
-    buildWall(
-      spline,
-      (s) => -wallOff(s),
-      wallMat,
-      zones.noWall,
-      (s) => surfY(s, -wallOff(s)),
-      onOtherRoad,
-    ),
+  wallR.name = 'wall';
+  group.add(wallR);
+  const wallL = buildWall(
+    spline,
+    (s) => -wallOff(s),
+    wallMat,
+    zones.noWall,
+    (s) => surfY(s, -wallOff(s)),
+    wallBlocked,
   );
+  wallL.name = 'wall';
+  group.add(wallL);
 
   // Dashed centre line (M9 readability; glowing on night tracks).
   const dashMat = new THREE.MeshStandardMaterial({
@@ -517,9 +615,12 @@ function buildRoadway(
           const off = side * (p.width / 2 + CONFIG.track.wallMargin * 0.5);
           const x = p.pos.x + p.normal.x * off;
           const z = p.pos.z + p.normal.z * off;
-          // Posts never stand on another route's road (fork overlaps, M11).
+          // Posts never stand on another route's road (fork overlaps,
+          // M11) nor inside a lower road's corridor under a bridge (M13).
           if (onOtherRoad?.(x, z)) continue;
-          posts.push({ x, y: surfY(p, off) + 0.35, z });
+          const base = surfY(p, off);
+          if (cuts(x, z, base, base + 0.7, roadLevelY(p, off))) continue;
+          posts.push({ x, y: base + 0.35, z });
         }
       }
     }
@@ -625,6 +726,7 @@ function buildBridges(
   theme: TrackTheme,
   groundY: number,
   others: readonly Spline[] = [],
+  cuts: CrossingCutFn,
 ): THREE.Group | null {
   const minClear = CONFIG.bridge.minClearanceU;
   const bridged = (s: SplineSample): boolean => s.pos.y - groundY >= minClear;
@@ -680,6 +782,7 @@ function buildBridges(
     if (!bridged(s) || !bridged(s2)) continue;
     for (const side of [-1, 1] as const) {
       const base = positions.length / 3;
+      const pts: { x: number; z: number; yTop: number; roadY: number }[] = [];
       for (const sample of [s, s2]) {
         const off = side * (sample.width / 2 + 0.3);
         const x = sample.pos.x + sample.normal.x * off;
@@ -690,7 +793,16 @@ function buildBridges(
           lateral: off,
           bank: sample.bank,
         });
-        positions.push(x, yTop - gh, z, x, yTop, z);
+        // Owning road level at the girder's lateral position (banked
+        // surface, clamped to the tarmac): on a banked bridge the edge
+        // girder sits at edge height, not centre-line height.
+        pts.push({ x, z, yTop, roadY: roadLevelY(sample, off) });
+      }
+      // M13 fix: drop the girder strip where it would slice a lower
+      // road's corridor at a crossing (keeps the arch look elsewhere).
+      if (pts.some((p) => cuts(p.x, p.z, p.yTop - gh, p.yTop, p.roadY))) continue;
+      for (const p of pts) {
+        positions.push(p.x, p.yTop - gh, p.z, p.x, p.yTop, p.z);
       }
       girderIndices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
     }
@@ -705,7 +817,9 @@ function buildBridges(
       roughness: 0.95,
       side: THREE.DoubleSide,
     });
-    group.add(new THREE.Mesh(geo, girderMat));
+    const girder = new THREE.Mesh(geo, girderMat);
+    girder.name = 'girder';
+    group.add(girder);
   }
 
   return group.children.length > 0 ? group : null;
@@ -714,7 +828,11 @@ function buildBridges(
 /**
  * Tunnel arches (M11 §4.4): a rock arch - side walls and a flat roof -
  * extruded along the road through each tunnel range. The walls collide:
- * track/solids.ts plans matching boxes from the same ranges.
+ * track/solids.ts plans matching boxes from the same ranges, spanning
+ * [road level, road level + heightU] - so the rendered roof tops out at
+ * the same height (M13 fix: it used to rise from the embankment-rooted
+ * wall base, putting the Dune traverse tunnel's roof a camera-height
+ * above the road).
  */
 function buildTunnels(
   def: Pick<TrackDef, 'tunnels'>,
@@ -739,7 +857,9 @@ function buildTunnels(
       if (!tInRange(s.t, range) || !tInRange(s2.t, range)) continue;
       const base = positions.length / 3;
       // Arch profile per sample, pushed as two vertical pairs: left pair
-      // (base, top) then right pair (base, top) - vertices 0..3.
+      // (base, top) then right pair (base, top) - vertices 0..3. The
+      // base roots on the embankment at the wall offset; the top is
+      // road level + heightU (the physics wall-box span, M13 fix).
       for (const sample of [s, s2]) {
         const half = sample.width / 2 + wallOff;
         for (const side of [-1, 1] as const) {
@@ -752,7 +872,8 @@ function buildTunnels(
             lateral: off,
             bank: sample.bank,
           });
-          positions.push(x, y, z, x, y + h, z);
+          const top = sample.pos.y + h;
+          positions.push(x, y, z, x, top, z);
         }
       }
       // Strips between the two profiles: left wall (0-1), roof (1-3),
@@ -783,6 +904,7 @@ function buildTunnels(
     side: THREE.DoubleSide,
   });
   const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'tunnel';
   mesh.castShadow = true;
   const group = new THREE.Group();
   group.add(mesh);
@@ -817,9 +939,20 @@ export function buildTrack(def: TrackDef, spline: Spline): THREE.Group {
     routes.push(new Spline(alt.points, CONFIG.track.samplesPerSegment, false));
   }
 
+  // Over/under crossing cuts (M13 fix), shared by every route: skirt,
+  // wall and girder quads open over a lower roadway's kart corridor.
+  const cuts = makeCrossingCuts(routes);
+
   // Main roadway (banked since M11).
   group.add(
-    buildRoadway(spline, trackZones(def, spline.totalLength), surface, theme, routes.slice(1)),
+    buildRoadway(
+      spline,
+      trackZones(def, spline.totalLength),
+      surface,
+      theme,
+      cuts,
+      routes.slice(1),
+    ),
   );
   routes.slice(1).forEach((branch, i) => {
     group.add(
@@ -828,6 +961,7 @@ export function buildTrack(def: TrackDef, spline: Spline): THREE.Group {
         trackZones(branchDefs[i]!, branch.totalLength),
         surface,
         theme,
+        cuts,
         routes.filter((r) => r !== branch),
         0.015,
       ),
@@ -837,7 +971,7 @@ export function buildTrack(def: TrackDef, spline: Spline): THREE.Group {
   // Bridge under-structure for every route (M11). Each route's pillars
   // avoid all the other routes' roadways below.
   for (const route of routes) {
-    const bridges = buildBridges(route, surface, theme, groundY, routes);
+    const bridges = buildBridges(route, surface, theme, groundY, routes, cuts);
     if (bridges) group.add(bridges);
   }
 

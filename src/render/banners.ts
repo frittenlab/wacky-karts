@@ -9,6 +9,7 @@ import {
 import type { Spline } from '../track/spline';
 import type { TrackDef, TrackTheme } from '../track/TrackDef';
 import { makeLogoTexture } from './logo';
+import { bannerTextBox, fitFontPx, type MeasureText } from './textfit';
 
 /**
  * Trackside banner meshes (PLAN.md §7 M13): canvas-textured boards
@@ -18,30 +19,43 @@ import { makeLogoTexture } from './logo';
  * from the CONFIG.banners.texts list, so new sponsors are a one-line
  * config change. Boards share one texture per (text, style) pair, so a
  * full track costs at most ~10 canvases and ~30 draw calls.
+ *
+ * M13 play-test fix: every text is fitted by the pure fitFontPx
+ * (render/textfit.ts) into its style's box (bannerTextBox) with at
+ * least 8% of the box free per side - "WACKY KARTS" and the longer
+ * sponsor names used to run past their boards.
  */
 
 function cssColor(hex: number): string {
   return `#${hex.toString(16).padStart(6, '0')}`;
 }
 
-/** Fit a text into a box, shrinking until it fits; returns the font. */
+function bannerFont(weight: string, sizePx: number): string {
+  return `italic ${weight} ${sizePx}px "Arial Black", "Segoe UI Black", system-ui, sans-serif`;
+}
+
+/** Fit a text into its box (8% margin per side); returns the font. */
 function fitFont(
   ctx: CanvasRenderingContext2D,
   text: string,
-  w: number,
-  h: number,
+  box: { w: number; h: number },
   weight = '900',
 ): string {
-  let size = h;
-  for (;;) {
-    ctx.font = `italic ${weight} ${size}px "Arial Black", "Segoe UI Black", system-ui, sans-serif`;
-    if (ctx.measureText(text).width <= w * 0.88 || size <= h * 0.2) return ctx.font;
-    size *= 0.92;
-  }
+  const measure: MeasureText = (t, fontPx) => {
+    ctx.font = bannerFont(weight, fontPx);
+    return ctx.measureText(t).width;
+  };
+  return (ctx.font = bannerFont(weight, fitFontPx(measure, text, box.w, box.h)));
 }
 
 /** Painted wooden board (meadow): planks, cream text, corner screws. */
-function drawWoodBanner(ctx: CanvasRenderingContext2D, w: number, h: number, text: string): void {
+function drawWoodBanner(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  text: string,
+  box: { w: number; h: number },
+): void {
   const c = CONFIG.banners.colors;
   ctx.fillStyle = cssColor(c.wood);
   ctx.fillRect(0, 0, w, h);
@@ -52,7 +66,7 @@ function drawWoodBanner(ctx: CanvasRenderingContext2D, w: number, h: number, tex
   ctx.lineWidth = 10;
   ctx.strokeRect(5, 5, w - 10, h - 10);
   ctx.fillStyle = cssColor(c.woodText);
-  ctx.font = fitFont(ctx, text, w, h * 0.62);
+  ctx.font = fitFont(ctx, text, box);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, w / 2, h / 2 + h * 0.02);
@@ -70,7 +84,13 @@ function drawWoodBanner(ctx: CanvasRenderingContext2D, w: number, h: number, tex
 }
 
 /** Faded paint on rock (desert): mottled ochre, dark worn text. */
-function drawRockBanner(ctx: CanvasRenderingContext2D, w: number, h: number, text: string): void {
+function drawRockBanner(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  text: string,
+  box: { w: number; h: number },
+): void {
   const c = CONFIG.banners.colors;
   ctx.fillStyle = cssColor(c.rock);
   ctx.fillRect(0, 0, w, h);
@@ -85,7 +105,7 @@ function drawRockBanner(ctx: CanvasRenderingContext2D, w: number, h: number, tex
     ctx.fill();
   }
   ctx.fillStyle = cssColor(c.rockText);
-  ctx.font = fitFont(ctx, text, w, h * 0.55, '700');
+  ctx.font = fitFont(ctx, text, box, '700');
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.globalAlpha = 0.85;
@@ -104,11 +124,12 @@ function drawNeonBanner(
   h: number,
   text: string,
   accent: string,
+  box: { w: number; h: number },
 ): void {
   const c = CONFIG.banners.colors;
   ctx.fillStyle = cssColor(c.neonPanel);
   ctx.fillRect(0, 0, w, h);
-  ctx.font = fitFont(ctx, text, w * 0.46, h * 0.5);
+  ctx.font = fitFont(ctx, text, box);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   // Text twice, half a canvas apart: scrolling wraps seamlessly.
@@ -144,9 +165,10 @@ function makeBannerTexture(
   canvas.height = h;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    if (style === 'wood') drawWoodBanner(ctx, w, h, text);
-    else if (style === 'rock') drawRockBanner(ctx, w, h, text);
-    else drawNeonBanner(ctx, w, h, text, cssColor(accent));
+    const box = bannerTextBox(style, wide);
+    if (style === 'wood') drawWoodBanner(ctx, w, h, text, box);
+    else if (style === 'rock') drawRockBanner(ctx, w, h, text, box);
+    else drawNeonBanner(ctx, w, h, text, cssColor(accent), box);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;

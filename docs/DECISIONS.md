@@ -62,6 +62,59 @@ Format: one line of context, one line of decision.
   **Decision:** `@types/node` added as a devDependency (the only
   node-side import in the test suite; vitest runs in node anyway).
 
+- **Context:** Play-test fix 1 - "WACKY KARTS" was cut off on the title
+  screen and every in-game board: text wider than its canvas, and the
+  fit logic lived inside the DOM-touching draw functions, so it could
+  not be tested headlessly.
+  **Decision:** Pure module `render/textfit.ts` is the single source:
+  `TEXT_MARGIN_PER_SIDE = 0.08` (8% per side), `fitFontPx` (shrink loop
+  from `boxH * 0.84`, the old `h * 0.2` floor removed), `logoLayout`
+  (flag + wordmark shrink together from `h * 0.52`), `BANNER_CANVAS`
+  (768x352 wide, 640x224 narrow) and `bannerTextBox` per style (wood
+  0.62h, rock 0.55h, neon a half-canvas tile so the two scroll copies
+  never collide). `logo.ts` and `banners.ts` call these with the real
+  `ctx.measureText`; `tests/textfit-m13.test.ts` injects a
+  deliberately wider synthetic metric so the headless assertion is
+  conservative. The narrow-board "text only, no flag" fallback was
+  removed - the block now always fits.
+
+- **Context:** Play-test fix 2 - at over/under crossings (Meadow
+  figure-8, the Dune tunnel) the road below looked missing and karts
+  hit a wall of embankment. Diagnosis: the elevated leg's runoff
+  skirt, walls and girders are drawn unconditionally and slice the
+  lower road's kart corridor; the Dune "bridge" was the tunnel arch
+  rooted at embankment level (camera smashed through the roof).
+  **Decision:** Visual-only cuts - physics (`planSolids`) is untouched.
+  Pure module `track/crossings.ts`: `makeCrossingCuts(routes)` hashes
+  every route's samples into an XZ grid (cell 16, 3x3 query); a
+  structure quad spanning [yLo, yHi] at (x, z) is dropped when it
+  intersects a lower roadway's kart corridor [surf - 0.2, surf + 2.5].
+  Crucially, both levels are the **banked surface clamped to the
+  tarmac** (the on-road half of `surfaceHeightAt`, M11), not
+  centre-line y: on Meadow the branch runs under the _outer banked
+  edge_ of the bridge curl (centre lines level, edge 2 u above), and a
+  centre-line min-dy guard would never fire. `roadY` passed by the
+  builders is the owning road's banked surface at the structure's
+  lateral offset (`roadLevelY` in TrackBuilder), which also makes a
+  route's own samples fail the guard by construction (no arc
+  bookkeeping). Skirt quads test 3 lateral offsets x both arc ends
+  (one wide strip per step can slice a corridor with both edge
+  vertices outside); walls OR the cut with the M11 height-blind fork
+  check; edge-light posts and girders test their own spans. The tunnel
+  roof is rooted at `sample.pos.y + heightU`, matching the physics
+  wall-box span. Cuts fire only on meadow-loop, in four localized arc
+  ranges (the figure-8 crossings and the branch under the curl);
+  dune-canyon and neon-skyway are untouched.
+  `tests/crossings-m13.test.ts` builds every track headlessly (canvas
+  painting skipped via a document stand-in whose `getContext` returns
+  null - all draws are `if (ctx)`-guarded), samples every triangle of
+  the named `skirt`/`wall`/`girder` meshes and asserts none enters a
+  lower roadway's corridor [surf + 1.5, surf + 2.5] (the min-dy band
+  keeps near-level fork overlaps from false-positiving); the tunnel
+  arch is pinned to [road + 2.5, road + heightU] against the main
+  spline; and a cuts-fire test guards the Meadow crossing cuts against
+  regressing to never-cut.
+
 ## M12 - A faster game, difficulty levels and aggressive AI
 
 - **Context:** The plan pins only the AI speed multipliers (0.88 / 0.97 /
