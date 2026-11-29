@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { CONFIG } from '../config';
+import { CONFIG, type KartBodyId } from '../config';
+import { clamp } from '../core/math';
 import type { Kart, KartRenderState } from '../kart/Kart';
 import type { ItemRenderState } from '../items/ItemSystem';
 import type { HazardRenderState } from '../track/hazards';
@@ -29,7 +30,14 @@ interface KartVisual {
   shield: THREE.Mesh;
   /** Rescue light beam shown while the kart waits to respawn (M9). */
   beam: THREE.Mesh;
+  /** Short name label above nearby AI karts (M14). */
+  label: HTMLDivElement;
+  /** Falling state on the previous frame (landing-bounce edge, M14). */
+  prevFalling: boolean;
 }
+
+/** AI name labels show within this distance of the player (M14). */
+const LABEL_RANGE = 32;
 
 export class RaceView {
   private readonly renderer: Renderer;
@@ -45,6 +53,10 @@ export class RaceView {
   private surface: OffroadSurface = DECK_SURFACE;
   /** Seconds since view creation; drives the invulnerability blink (M9). */
   private clock = 0;
+  /** Container element (for the DOM name labels, M14). */
+  private readonly container: HTMLElement;
+  /** Scratch vector for label projection (M14). */
+  private readonly labelVec = new THREE.Vector3();
   /** Full-screen fade while the player is being rescued (M9). */
   private readonly fadeEl: HTMLDivElement;
   private readonly beamGeometry = new THREE.CylinderGeometry(0.9, 0.9, 24, 10, 1, true);
@@ -129,6 +141,7 @@ export class RaceView {
   });
 
   constructor(container: HTMLElement) {
+    this.container = container;
     this.renderer = new Renderer(container);
     this.chaseCamera = new ChaseCamera(this.renderer.camera);
     this.debug = new DebugOverlay(container);
@@ -195,15 +208,20 @@ export class RaceView {
       this.renderer.remove(visual.sparks.object);
       this.renderer.remove(visual.beam);
       visual.sparks.dispose();
+      visual.label.remove();
     }
     this.visuals.length = 0;
     this.kartColors = [];
     this.debug.setKartColors(this.kartColors);
   }
 
-  /** Add one kart visual; call once per kart, in kart order. */
-  addKart(color: number): void {
-    const model = createKartModel(color);
+  /**
+   * Add one kart visual; call once per kart, in kart order. The character
+   * drives the driver model + its name label, the body the chassis shape
+   * (M14).
+   */
+  addKart(color: number, body: KartBodyId, character: { id: string; name: string }): void {
+    const model = createKartModel(color, body, character.id);
     const sparks = new DriftSparks();
     const shield = new THREE.Mesh(this.shieldGeometry, this.shieldMaterial);
     shield.visible = false;
@@ -213,7 +231,13 @@ export class RaceView {
     this.renderer.add(model.group);
     this.renderer.add(sparks.object);
     this.renderer.add(beam);
-    this.visuals.push({ model, sparks, shield, beam });
+    const label = document.createElement('div');
+    label.className = 'kart-label';
+    label.textContent = character.name;
+    label.style.color = `#${color.toString(16).padStart(6, '0')}`;
+    label.style.display = 'none';
+    this.container.appendChild(label);
+    this.visuals.push({ model, sparks, shield, beam, label, prevFalling: false });
     this.kartColors = [...this.kartColors, color];
     this.debug.setKartColors(this.kartColors);
   }
@@ -345,6 +369,7 @@ export class RaceView {
     frameDt: number,
     lookBack: boolean,
     telemetry: DebugTelemetry | null = null,
+    finishPlaces: readonly (number | null)[] = [],
   ): void {
     this.clock += frameDt;
     // Respawn-invulnerability blink (M9): visible ~half the time at blinkHz.
@@ -375,6 +400,22 @@ export class RaceView {
       visual.model.spinWheels(kart.speed * frameDt);
       visual.sparks.update(frameDt, s, kart.drifting, kart.driftLevel);
       visual.shield.visible = visible && kart.shielded;
+
+      // Driver animation (M14): lean into the turn (a drift leans harder),
+      // flail while falling or spun out, bounce once on touchdown, and
+      // celebrate (1st-3rd) or droop (4th+) after finishing.
+      const landing = visual.prevFalling && !kart.falling ? 1 : 0;
+      visual.prevFalling = kart.falling;
+      const lean = kart.drifting
+        ? clamp(kart.driftDirection * 0.85 + s.steerAngle * 0.3, -1, 1)
+        : s.steerAngle * 0.7;
+      visual.model.updateDriver(frameDt, {
+        lean,
+        lookBack: kart === player && lookBack,
+        flailing: kart.falling || kart.spinning,
+        landing,
+        finishPlace: finishPlaces[i] ?? null,
+      });
 
       // Rescue beam (M9): a soft light column at the respawn point while
       // the kart is frozen in the fade/placement beat.
@@ -412,7 +453,43 @@ export class RaceView {
 
     this.renderer.tickPerformance(frameDt);
     this.debug.update(karts, player, telemetry);
+    this.updateLabels(karts, player);
     this.renderer.render();
+  }
+
+  /**
+   * Project short name labels above nearby AI karts (M14): a DOM element
+   * per kart, shown while within LABEL_RANGE of the player, on screen and
+   * in front of the camera, fading out with distance. Called after the
+   * chase camera update so labels track the rendered view.
+   */
+  private updateLabels(karts: readonly Kart[], player: Kart): void {
+    const camera = this.renderer.camera;
+    const width = this.container.clientWidth;
+    const height = this.container.clientHeight;
+    for (let i = 0; i < karts.length; i++) {
+      const kart = karts[i]!;
+      const label = this.visuals[i]!.label;
+      let show =
+        kart !== player &&
+        !kart.respawning &&
+        this.visuals[i]!.model.group.visible &&
+        Math.hypot(kart.x - player.x, kart.z - player.z) < LABEL_RANGE;
+      if (show) {
+        this.labelVec.set(kart.x, kart.y + 2.4, kart.z).project(camera);
+        show =
+          this.labelVec.z < 1 && Math.abs(this.labelVec.x) < 1 && Math.abs(this.labelVec.y) < 1;
+        if (show) {
+          label.style.left = `${((this.labelVec.x * 0.5 + 0.5) * width).toFixed(1)}px`;
+          label.style.top = `${((-this.labelVec.y * 0.5 + 0.5) * height).toFixed(1)}px`;
+          label.style.opacity = (
+            1 -
+            Math.hypot(kart.x - player.x, kart.z - player.z) / LABEL_RANGE
+          ).toFixed(2);
+        }
+      }
+      label.style.display = show ? 'block' : 'none';
+    }
   }
 
   dispose(): void {

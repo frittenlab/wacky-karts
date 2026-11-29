@@ -5,6 +5,7 @@ import type { OffroadSurface } from '../track/TrackDef';
 import type { ForkInfo, RoutedNearest } from '../track/TrackQuery';
 import { surfaceHeightAt } from '../track/surface';
 import { DriftCharge } from './drift';
+import { NEUTRAL_STATS, type ResolvedStats } from './roster';
 import type { ItemType } from '../items/rollTable';
 
 /** Per-tick control input for one kart, produced by a controller. */
@@ -73,6 +74,8 @@ export interface TrackQuery {
 export interface KartOptions {
   id: number;
   name: string;
+  /** M14 character/kart stats; omitted = pre-M14 neutral physics. */
+  stats?: ResolvedStats;
 }
 
 export interface KartRenderState {
@@ -90,6 +93,12 @@ export interface KartRenderState {
 export class Kart {
   readonly id: number;
   readonly name: string;
+  /**
+   * M14 character/kart physics multipliers. Read-only after
+   * construction; the neutral default keeps pre-M14 behaviour for
+   * every stats-less Kart (all M1-M13 tests).
+   */
+  readonly stats: ResolvedStats;
 
   x = 0;
   y = 0;
@@ -183,13 +192,8 @@ export class Kart {
 
   /** Remaining boost time (s); boosted karts exceed normal top speed. */
   private boostTimer = 0;
-  /** Drift + mini-turbo charge state (PLAN.md §4.2). */
-  private readonly drift = new DriftCharge(
-    CONFIG.drift.levelChargeSec,
-    CONFIG.drift.levelBoostSec,
-    CONFIG.drift.minSpeedRatio,
-    CONFIG.drift.minSteer,
-  );
+  /** Drift + mini-turbo charge state (PLAN.md §4.2); built per stats. */
+  private readonly drift: DriftCharge;
 
   /** Hint for the nearest-point query; updated every tick. */
   private nearestIndex = 0;
@@ -210,6 +214,20 @@ export class Kart {
   constructor(options: KartOptions) {
     this.id = options.id;
     this.name = options.name;
+    this.stats = options.stats ?? NEUTRAL_STATS;
+    // Higher handling charges mini-turbos faster (M14): charge times
+    // shrink by the drift-charge multiplier.
+    const charge = CONFIG.drift.levelChargeSec;
+    this.drift = new DriftCharge(
+      [
+        charge[0]! / this.stats.driftChargeMul,
+        charge[1]! / this.stats.driftChargeMul,
+        charge[2]! / this.stats.driftChargeMul,
+      ],
+      CONFIG.drift.levelBoostSec,
+      CONFIG.drift.minSpeedRatio,
+      CONFIG.drift.minSteer,
+    );
   }
 
   /** Grant (or extend) a boost, e.g. countdown start boost or mini-turbo. */
@@ -468,7 +486,7 @@ export class Kart {
 
     // --- Drift (PLAN.md §4.2) ------------------------------------------------
     // A release this tick fires the mini-turbo boost for the level reached.
-    const speedRatio = Math.abs(this.speed) / CONFIG.kart.maxSpeed;
+    const speedRatio = Math.abs(this.speed) / (CONFIG.kart.maxSpeed * this.stats.speedMul);
     const release = this.drift.update(dt, uncontrollable ? false : input.drift, steer, speedRatio);
     // A spin-out cancels the drift without paying out its mini-turbo.
     if (release && release.boostSec > 0 && !spinning) this.boost(release.boostSec);
@@ -485,7 +503,8 @@ export class Kart {
         (1 + speedAbs / CONFIG.kart.turnDampSpeed)) *
       (this.airborne ? CONFIG.kart.airSteerMul : 1);
     const dir = this.speed >= 0 ? 1 : -1;
-    const turnRate = CONFIG.kart.turnRate * (drifting ? CONFIG.drift.turnRateMul : 1);
+    const turnRate =
+      CONFIG.kart.turnRate * this.stats.turnMul * (drifting ? CONFIG.drift.turnRateMul : 1);
     this.heading -= this.steerAngle * turnRate * authority * dir * dt;
 
     // --- Surface ----------------------------------------------------------
@@ -496,17 +515,20 @@ export class Kart {
     this.offRoad = Math.abs(nearest.lateral) > roadHalf;
     const boostMul = this.boostTimer > 0 ? CONFIG.race.boostSpeedMultiplier : 1;
     const speedScale = clamp(input.speedScale ?? 1, 0, 2);
-    const stormMul = this.stormTimer > 0 ? CONFIG.items.stormSlowFactor : 1;
+    // Heavy karts shrug off the Storm Cloud slow (M14 weight stat).
+    const stormMul =
+      this.stormTimer > 0 ? 1 - (1 - CONFIG.items.stormSlowFactor) / this.stats.weightMul : 1;
     // A route may itself slow the kart (grass/sand shortcut, M11 §4.4).
     const surfaceMul = this.offRoad
       ? track.offroadSpeedFactor
       : track.routeSpeedFactor(nearest.route);
-    const effMax = CONFIG.kart.maxSpeed * boostMul * speedScale * stormMul * surfaceMul;
+    const effMax =
+      CONFIG.kart.maxSpeed * this.stats.speedMul * boostMul * speedScale * stormMul * surfaceMul;
 
     // --- Longitudinal -----------------------------------------------------
     if (throttle > 0) {
       const ease = 1 - clamp(this.speed / Math.max(effMax, 0.01), 0, 1);
-      this.speed += CONFIG.kart.engineAccel * ease * dt;
+      this.speed += CONFIG.kart.engineAccel * this.stats.accelMul * ease * dt;
     } else if (throttle < 0) {
       if (this.speed > 0.1) {
         this.speed = Math.max(0, this.speed - CONFIG.kart.brakeDecel * dt);
@@ -521,7 +543,8 @@ export class Kart {
       this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), drag);
     }
     if (spinning) {
-      this.speed *= Math.exp(-CONFIG.items.spinOutDrag * dt);
+      // Light karts get dragged down harder by a spin-out (M14 weight).
+      this.speed *= Math.exp(-(CONFIG.items.spinOutDrag / this.stats.weightMul) * dt);
     }
     // Off-road overspeed bleeds off quickly instead of clamping instantly.
     if (this.speed > effMax) {

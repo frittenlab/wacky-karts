@@ -17,7 +17,10 @@ async function press(page: Page, key: string): Promise<void> {
   await page.waitForTimeout(60);
 }
 
-/** Title -> Main Menu -> Single Race setup -> START (defaults: Meadow Loop). */
+/**
+ * Title -> Main Menu -> Single Race setup -> START -> select screen
+ * (defaults: Rookie in a Classic) -> race on Meadow Loop.
+ */
 async function startSingleRace(page: Page): Promise<void> {
   await page.goto('/');
   await expect(page.locator('.screen-title')).toBeVisible();
@@ -30,7 +33,10 @@ async function startSingleRace(page: Page): Promise<void> {
   await press(page, 'ArrowDown');
   await press(page, 'ArrowDown');
   await press(page, 'ArrowDown');
-  await press(page, 'Enter'); // START
+  await press(page, 'Enter'); // START -> character select (M14)
+  await expect(page.locator('.screen-select')).toBeVisible();
+  await press(page, 'Enter'); // default character (Rookie) -> kart stage
+  await press(page, 'Enter'); // default kart (Classic) -> race
   await expect(page.locator('.hud-countdown')).toBeVisible();
 }
 
@@ -79,13 +85,42 @@ test('menus lead into a drivable race on the selected track', async ({ page }) =
   });
   expect(previewPixels).toBeGreaterThan(300);
 
-  // START: countdown is showing, the HUD is populated, the player is 6th/8
-  // on the single-race grid (slot 5, mid-pack per M12 position targets).
+  // START: the M14 select screen appears. Esc goes back to the setup
+  // screen (cursor resets to the Track row there), START re-enters.
   await press(page, 'ArrowDown');
   await press(page, 'ArrowDown');
   await press(page, 'ArrowDown');
   await press(page, 'Enter');
+  await expect(page.locator('.screen-select')).toBeVisible();
+  await expect(page.locator('.screen-select .menu-title')).toHaveText('CHOOSE YOUR RACER');
+  await press(page, 'Escape');
+  await expect(page.locator('.screen-setup')).toBeVisible();
+  expect(await page.evaluate(() => window.__game?.phase ?? '')).toBe('setup');
+  await press(page, 'ArrowDown');
+  await press(page, 'ArrowDown');
+  await press(page, 'ArrowDown');
+  await press(page, 'Enter');
+  await expect(page.locator('.screen-select')).toBeVisible();
+
+  // The grid cursor starts on the persisted default (Rookie, bottom
+  // right). Move left two tiles to Juniper, then into the kart stage
+  // and right to the Dart; confirm and the race starts with the choice
+  // persisted (M14).
+  await press(page, 'ArrowLeft');
+  await press(page, 'ArrowLeft');
+  await press(page, 'Enter');
+  await expect(page.locator('.screen-select .menu-title')).toHaveText('CHOOSE YOUR KART');
+  await press(page, 'ArrowRight');
+  await press(page, 'Enter');
   await expect(page.locator('.hud-countdown')).toBeVisible();
+  expect(await page.evaluate(() => window.__game?.selectionIds ?? null)).toEqual({
+    character: 'Juniper',
+    kart: 'dart',
+  });
+  expect(await page.evaluate(() => localStorage.getItem('wacky-karts:character-select'))).toBe(
+    JSON.stringify({ characterId: 'Juniper', kartId: 'dart' }),
+  );
+
   await expect(page.locator('.hud-position')).toHaveText('6th/8');
   await expect(page.locator('.hud-lap')).toHaveText('Lap 1/3');
 
@@ -263,6 +298,13 @@ test('a full 3-race Grand Prix runs from standings to podium (§4.7)', async ({ 
   await press(page, 'ArrowDown');
   await press(page, 'Enter');
 
+  // The M14 select screen: confirm the defaults (Rookie in a Classic).
+  // No select screen reappears between the GP races - the choice holds
+  // for the whole cup.
+  await expect(page.locator('.screen-select')).toBeVisible();
+  await press(page, 'Enter');
+  await press(page, 'Enter');
+
   // Race 1 of 3: Meadow Loop.
   await expect(page.locator('.hud-countdown')).toBeVisible();
   expect(await page.evaluate(() => window.__game?.currentTrackId ?? '')).toBe('meadow-loop');
@@ -314,6 +356,9 @@ test('no console errors during startup and menu navigation', async ({ page }) =>
   await press(page, 'ArrowDown');
   await press(page, 'ArrowDown');
   await press(page, 'ArrowDown');
+  await press(page, 'Enter');
+  await expect(page.locator('.screen-select')).toBeVisible();
+  await press(page, 'Enter');
   await press(page, 'Enter');
   await expect(page.locator('.hud-countdown')).toBeVisible();
   await page.waitForTimeout(1_000);

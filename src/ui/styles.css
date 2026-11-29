@@ -604,3 +604,153 @@ canvas {
   font-variant-numeric: tabular-nums;
   color: #c9d4e4;
 }
+
+/* --- Select screen (M14) ---------------------------------------------------- */
+
+.select-panel {
+  display: flex;
+  align-items: center;
+  gap: 56px;
+}
+
+.select-left {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.select-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+.select-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 118px;
+  padding: 14px 8px;
+  border-radius: 12px;
+  font-size: 19px;
+  font-weight: 700;
+  color: #c9d4e4;
+}
+
+.select-tile.selected {
+  color: #ffd84d;
+  background: rgba(255, 216, 77, 0.1);
+  outline: 2px solid rgba(255, 216, 77, 0.7);
+}
+
+.select-tile.picked {
+  color: #ffd84d;
+  outline: 2px solid rgba(255, 216, 77, 0.35);
+}
+
+.select-swatch {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.55);
+}
+
+.select-karts {
+  display: flex;
+  gap: 12px;
+}
+
+.select-kart {
+  padding: 12px 20px;
+  border-radius: 12px;
+  font-size: 19px;
+  font-weight: 700;
+  color: #9fb0c8;
+}
+
+.select-kart.selected {
+  color: #6ee86e;
+  background: rgba(110, 232, 110, 0.1);
+  outline: 2px solid rgba(110, 232, 110, 0.7);
+}
+
+.select-right {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.select-preview {
+  border: 2px solid #3a4660;
+  border-radius: 14px;
+  background: radial-gradient(circle at 50% 62%, #1c2434 0%, #0d1017 72%);
+}
+
+.select-name {
+  font-size: 26px;
+  font-weight: 900;
+  font-style: italic;
+  color: #ffd84d;
+}
+
+.select-class {
+  font-size: 15px;
+  color: #9fb0c8;
+  text-transform: capitalize;
+}
+
+.select-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.stat-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.stat-label {
+  width: 64px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #9fb0c8;
+}
+
+.stat-bar {
+  display: flex;
+  gap: 4px;
+}
+
+.stat-bar i {
+  width: 26px;
+  height: 10px;
+  border-radius: 3px;
+  background: #2a3242;
+}
+
+.stat-bar i.on {
+  background: #ffd84d;
+}
+
+/* --- Kart name labels (M14) ------------------------------------------------- */
+
+.kart-label {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  font-size: 14px;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 0.04em;
+  text-shadow:
+    0 2px 0 rgba(0, 0, 0, 0.8),
+    0 0 6px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+  user-select: none;
+  z-index: 5;
+  white-space: nowrap;
+}

@@ -242,10 +242,17 @@ export class Race {
         const push = (diameter - dist) / 2;
         const nx = dx / dist;
         const nz = dz / dist;
-        a.x -= nx * push;
-        a.z -= nz * push;
-        b.x += nx * push;
-        b.z += nz * push;
+        // Weight-weighted share (M14): the heavier kart moves less. The
+        // shares are momentum splits and always sum to 2, so the pair
+        // still separates by exactly (diameter - dist).
+        const wA = a.stats.weightMul;
+        const wB = b.stats.weightMul;
+        const shareA = (2 * wB) / (wA + wB);
+        const shareB = (2 * wA) / (wA + wB);
+        a.x -= nx * push * shareA;
+        a.z -= nz * push * shareA;
+        b.x += nx * push * shareB;
+        b.z += nz * push * shareB;
         if (!this.touchingPairs.has(key)) {
           const loss = 1 - CONFIG.collision.speedLoss;
           a.speed *= loss;

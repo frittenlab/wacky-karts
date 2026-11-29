@@ -25,8 +25,11 @@ import { Hud } from '../ui/hud';
 import { ResultsScreen } from '../ui/results';
 import { PauseOverlay } from '../ui/pause';
 import { ControlsScreen, MainMenu, OptionsScreen, SetupScreen, TitleScreen } from '../ui/menus';
+import { SelectScreen } from '../ui/selectScreen';
 import { GpScreens } from '../ui/gpScreens';
-import { CONFIG } from '../config';
+import { CONFIG, type KartBodyId } from '../config';
+import { CHARACTERS, characterStats, type CharacterDef } from '../kart/roster';
+import { loadSelection, saveSelection, type Selection } from './selection';
 
 /**
  * Top-level game state machine (PLAN.md §3, §4.7):
@@ -42,6 +45,7 @@ export type GameState =
   | 'title'
   | 'menu'
   | 'setup'
+  | 'select'
   | 'controls'
   | 'options'
   | 'countdown'
@@ -71,6 +75,7 @@ export class Game {
   private readonly title: TitleScreen;
   private readonly mainMenu: MainMenu;
   private readonly setupScreen: SetupScreen;
+  private readonly selectScreen: SelectScreen;
   private readonly controlsScreen: ControlsScreen;
   private readonly gpScreens: GpScreens;
   private readonly audio: AudioSystem;
@@ -83,9 +88,17 @@ export class Game {
   private lastPlayerPosition = 1;
 
   /** Player first, then the AI roster; ids are stable across races. */
-  private readonly karts: readonly Kart[];
+  /** The 8 racing karts; rebuilt in place when the selection changes (M14). */
+  private readonly karts: Kart[];
   /** Kart body colours, parallel to `karts` (look data for render/ and ui/). */
   private colors: readonly number[] = [];
+  /**
+   * M14 selection: the character + kart the player confirmed on the
+   * select screen (persisted in localStorage; see core/selection.ts).
+   */
+  private selection: Selection = loadSelection();
+  /** The 7 characters the AI fields, i.e. every character but the player's. */
+  private aiCharacters: readonly CharacterDef[] = [];
 
   // --- Per-race state (rebuilt by beginRace) ------------------------------
   private trackDef: TrackDef | null = null;
@@ -136,10 +149,8 @@ export class Game {
     this.sfx = new Sfx(this.audio);
     this.music = new Music(this.audio);
 
-    this.karts = [
-      new Kart({ id: 0, name: CONFIG.player.name }),
-      ...CONFIG.ai.roster.map((r, i) => new Kart({ id: i + 1, name: r.name })),
-    ];
+    this.karts = [];
+    this.rebuildKarts();
 
     this.hud = new Hud(container);
     this.results = new ResultsScreen(container);
@@ -147,6 +158,7 @@ export class Game {
     this.title = new TitleScreen(container);
     this.mainMenu = new MainMenu(container);
     this.setupScreen = new SetupScreen(container, TRACKS);
+    this.selectScreen = new SelectScreen(container);
     this.controlsScreen = new ControlsScreen(container);
     this.optionsScreen = new OptionsScreen(container);
     this.gpScreens = new GpScreens(container);
@@ -160,6 +172,35 @@ export class Game {
     console.info('[game] state -> title');
   }
 
+  /**
+   * Rebuild the kart field from the current selection (M14): the player
+   * drives the chosen character in the chosen kart; the AI field is the
+   * other 7 characters, each in its preferred kart (mixed chassis).
+   * Called at construction and whenever the select screen confirms a
+   * new choice; ids stay 0 (player) and 1-7 (AI) either way.
+   */
+  private rebuildKarts(): void {
+    const chosen = this.selection.character;
+    this.aiCharacters = CHARACTERS.filter((c) => c !== chosen);
+    const field = [
+      new Kart({
+        id: 0,
+        name: chosen.isPlayerDefault ? CONFIG.player.name : chosen.name,
+        stats: characterStats(chosen, this.selection.kart.id),
+      }),
+      ...this.aiCharacters.map(
+        (c, i) =>
+          new Kart({
+            id: i + 1,
+            name: c.name,
+            stats: characterStats(c, c.preferredKart),
+          }),
+      ),
+    ];
+    this.karts.length = 0;
+    this.karts.push(...field);
+  }
+
   private get player(): Kart {
     return this.karts[0]!;
   }
@@ -171,6 +212,7 @@ export class Game {
       this.state !== 'title' &&
       this.state !== 'menu' &&
       this.state !== 'setup' &&
+      this.state !== 'select' &&
       this.state !== 'controls' &&
       this.state !== 'options'
     );
@@ -254,6 +296,11 @@ export class Game {
 
   get kartCount(): number {
     return this.karts.length;
+  }
+
+  /** Player's confirmed character + kart ids (smoke-test helper; M14). */
+  get selectionIds(): { character: string; kart: string } {
+    return { character: this.selection.character.id, kart: this.selection.kart.id };
   }
 
   /**
@@ -418,10 +465,58 @@ export class Game {
         if (this.input.justPressed('confirm')) {
           if (this.setupScreen.onStart) {
             this.sfx.menuConfirm();
-            this.startFromSetup();
+            // M14: the select screen sits between setup and the race.
+            this.setupScreen.hide();
+            this.selectScreen.show(
+              this.selection,
+              CONFIG.player.palette[this.setupScreen.colorIndexOf] ?? CONFIG.player.color,
+            );
+            this.setState('select');
           } else {
             // Confirm on a value row cycles it forward, like →.
             this.adjust(1);
+          }
+        }
+        break;
+      }
+      case 'select': {
+        // M14 select screen: arrows move (2D grid in stage 1, a row in
+        // stage 2), Enter advances/confirms, Esc goes back one stage and
+        // out to the setup screen.
+        if (this.input.justPressed('menuLeft')) {
+          this.sfx.menuTick();
+          this.selectScreen.move(-1, 0);
+        }
+        if (this.input.justPressed('menuRight')) {
+          this.sfx.menuTick();
+          this.selectScreen.move(1, 0);
+        }
+        if (this.input.justPressed('menuUp')) {
+          this.sfx.menuTick();
+          this.selectScreen.move(0, -1);
+        }
+        if (this.input.justPressed('menuDown')) {
+          this.sfx.menuTick();
+          this.selectScreen.move(0, 1);
+        }
+        if (this.input.justPressed('back')) {
+          if (this.selectScreen.back() === 'setup') {
+            this.selectScreen.hide();
+            this.setupScreen.show(this.mode);
+            this.setState('setup');
+          }
+        }
+        if (this.input.justPressed('confirm')) {
+          const confirmed = this.selectScreen.advance();
+          if (confirmed) {
+            this.sfx.menuConfirm();
+            this.selection = confirmed;
+            saveSelection(this.selection);
+            this.selectScreen.hide();
+            this.rebuildKarts();
+            this.startFromSetup();
+          } else {
+            this.sfx.menuTick();
           }
         }
         break;
@@ -541,12 +636,26 @@ export class Game {
     this.view.syncItems(this.items!.renderState, frameDt);
     this.view.syncHazards(this.hazards!.renderState(), frameDt);
     const tracker = this.race!.stateOf(this.player).tracker;
-    this.view.render(this.karts, this.player, alpha, frameDt, this.input.isDown('lookBack'), {
-      lap: tracker.currentLap,
-      totalLaps: tracker.totalLaps,
-      nextCheckpoint: tracker.nextCheckpoint,
-      checkpointCount: tracker.checkpointCount,
-    });
+    // Finishing places (M14): rank among finished karts, for the drivers'
+    // celebrate/droop animations. null while still racing.
+    const finishTimes = this.karts.map((k) => this.race!.stateOf(k).finishTime);
+    const finishPlaces = finishTimes.map((t) =>
+      t === null ? null : 1 + finishTimes.filter((o) => o !== null && o < t).length,
+    );
+    this.view.render(
+      this.karts,
+      this.player,
+      alpha,
+      frameDt,
+      this.input.isDown('lookBack'),
+      {
+        lap: tracker.currentLap,
+        totalLaps: tracker.totalLaps,
+        nextCheckpoint: tracker.nextCheckpoint,
+        checkpointCount: tracker.checkpointCount,
+      },
+      finishPlaces,
+    );
     if (this.state === 'countdown' || this.state === 'racing') this.updateHud();
   }
 
@@ -560,6 +669,7 @@ export class Game {
     this.title.dispose();
     this.mainMenu.dispose();
     this.setupScreen.dispose();
+    this.selectScreen.dispose();
     this.controlsScreen.dispose();
     this.optionsScreen.dispose();
     this.gpScreens.dispose();
@@ -588,11 +698,25 @@ export class Game {
 
     this.view.loadTrack(def, this.spline);
     this.view.clearKarts();
-    this.colors = [
-      CONFIG.player.palette[this.setupScreen.colorIndexOf] ?? CONFIG.player.color,
-      ...CONFIG.ai.roster.map((r) => r.color),
+    // Racers (M14): the player's chosen character + kart, and each AI
+    // character in its preferred kart (mixed chassis). Colours: the
+    // player's character colour - the custom racer takes the palette
+    // colour chosen on the setup screen - and each AI character's own.
+    const playerColor = this.selection.character.isPlayerDefault
+      ? (CONFIG.player.palette[this.setupScreen.colorIndexOf] ?? CONFIG.player.color)
+      : this.selection.character.color;
+    this.colors = [playerColor, ...this.aiCharacters.map((c) => c.color)];
+    const field: readonly { color: number; body: KartBodyId; character: CharacterDef }[] = [
+      {
+        color: playerColor,
+        body: this.selection.kart.id,
+        character: this.selection.character,
+      },
+      ...this.aiCharacters.map((c) => ({ color: c.color, body: c.preferredKart, character: c })),
     ];
-    for (const color of this.colors) this.view.addKart(color);
+    for (const racer of field) {
+      this.view.addKart(racer.color, racer.body, racer.character);
+    }
 
     const total = this.karts.length;
     for (let slot = 0; slot < total; slot++) {

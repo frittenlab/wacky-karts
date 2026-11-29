@@ -38,6 +38,12 @@ test('a full Grand Prix completes with no console errors', async ({ page }) => {
   await press(page, 'ArrowDown'); // Colour
   await press(page, 'Enter'); // START
 
+  // The M14 select screen: confirm the defaults (Rookie in a Classic);
+  // the choice then holds for all three races.
+  await expect(page.locator('.screen-select')).toBeVisible();
+  await press(page, 'Enter'); // character stage -> kart stage
+  await press(page, 'Enter'); // kart stage -> race 1
+
   // Hand the player kart to the AI for the whole cup.
   await page.evaluate(() => window.__game?.setAutopilot(true));
 

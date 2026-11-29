@@ -54,6 +54,107 @@ export interface AiDifficultyPreset {
   ramPerRaceRange: readonly [number, number];
 }
 
+/** Character weight class (M14): small stat modifier on the kart's stats. */
+export type WeightClass = 'light' | 'medium' | 'heavy';
+
+/** Kart body id (M14): the four selectable chassis. */
+export type KartBodyId = 'classic' | 'dart' | 'bruiser' | 'drifter';
+
+/** One AI character (M14): the roster entry grown by kart preferences. */
+export interface AiRosterEntry {
+  name: string;
+  color: number;
+  /** Personality multiplier on the difficulty's aggression (M12). */
+  aggression: number;
+  weightClass: WeightClass;
+  /** The kart this character drives when the AI field is built (M14). */
+  preferredKart: KartBodyId;
+}
+
+/**
+ * M14 stat tuning. Kart bodies carry four stats (speed / acceleration /
+ * handling / weight, 1-5, centre 3); the character's weight class applies
+ * a small modifier; each point above/below centre then scales one physics
+ * value by `slope`. The slopes are tuned so the lap-time spread between
+ * the fastest and slowest character+kart combination stays within about
+ * 5% (PLAN.md M14 balance bound) - the binding constraint, tighter than
+ * the +-8% speed band the plan allows.
+ */
+const STATS_TUNING = {
+  /** Speed stat -> max-speed multiplier per point over/under 3. */
+  speedSlope: 0.022,
+  /** Acceleration stat -> engine-acceleration multiplier. */
+  accelSlope: 0.07,
+  /** Handling stat -> turn-rate multiplier. */
+  turnSlope: 0.045,
+  /** Handling stat -> drift-charge-rate multiplier (faster charging). */
+  driftChargeSlope: 0.09,
+  /** Weight stat -> relative mass (collision push share, item slow). */
+  weightSlope: 0.11,
+  /** Weight-class stat modifiers, applied before the slope mapping. */
+  weightClassMods: {
+    light: { speed: 0, accel: 1, weight: -1 },
+    medium: { speed: 0, accel: 0, weight: 0 },
+    heavy: { speed: 1, accel: 0, weight: 1 },
+  } as Record<WeightClass, { speed: number; accel: number; weight: number }>,
+} as const;
+
+/**
+ * The 7 AI characters (M14 PLAN table). Order matches the roster ids 1-7.
+ * Preferred karts are mixed on purpose so a race fields all four chassis.
+ */
+const AI_ROSTER: readonly AiRosterEntry[] = [
+  {
+    name: 'Volt',
+    color: 0xffd23e,
+    aggression: 1.0,
+    weightClass: 'light',
+    preferredKart: 'dart',
+  },
+  {
+    name: 'Pepper',
+    color: 0xff5a4d,
+    aggression: 1.1,
+    weightClass: 'light',
+    preferredKart: 'classic',
+  },
+  {
+    name: 'Rusty',
+    color: 0xb0693a,
+    aggression: 1.35,
+    weightClass: 'heavy',
+    preferredKart: 'bruiser',
+  },
+  {
+    name: 'Mika',
+    color: 0x4dd8ff,
+    aggression: 0.55,
+    weightClass: 'light',
+    preferredKart: 'drifter',
+  },
+  {
+    name: 'Bolt',
+    color: 0x9df26e,
+    aggression: 1.35,
+    weightClass: 'medium',
+    preferredKart: 'classic',
+  },
+  {
+    name: 'Juniper',
+    color: 0x3ecf8e,
+    aggression: 0.6,
+    weightClass: 'medium',
+    preferredKart: 'bruiser',
+  },
+  {
+    name: 'Zed',
+    color: 0xb08cff,
+    aggression: 0.95,
+    weightClass: 'medium',
+    preferredKart: 'drifter',
+  },
+];
+
 const AI_DIFFICULTY_PRESETS: Record<'easy' | 'normal' | 'hard', AiDifficultyPreset> = {
   easy: {
     speedMul: 0.88,
@@ -216,6 +317,9 @@ export const CONFIG = {
     speedLoss: 0.12,
   },
 
+  /** M14 character/kart stat tuning (see STATS_TUNING above). */
+  stats: STATS_TUNING,
+
   player: {
     name: 'Player',
     /** Player kart body colour. Look data: consumed by render/ and ui/ only. */
@@ -298,19 +402,12 @@ export const CONFIG = {
   ai: {
     count: 7,
     /**
-     * Roster: original names and colours (§4.6). `aggression` is the
-     * per-racer personality multiplier on the difficulty's aggression
+     * Roster: the 7 AI characters (§4.6, M14 PLAN table). `aggression` is
+     * the per-racer personality multiplier on the difficulty's aggression
      * (M12): Rusty and Bolt are rough, Mika and Juniper race clean.
+     * `weightClass` and `preferredKart` drive the M14 stat system.
      */
-    roster: [
-      { name: 'Volt', color: 0xffd23e, aggression: 1.0 },
-      { name: 'Pepper', color: 0xff5a4d, aggression: 1.1 },
-      { name: 'Rusty', color: 0xb0693a, aggression: 1.35 },
-      { name: 'Mika', color: 0x4dd8ff, aggression: 0.55 },
-      { name: 'Bolt', color: 0x9df26e, aggression: 1.35 },
-      { name: 'Juniper', color: 0x3ecf8e, aggression: 0.6 },
-      { name: 'Zed', color: 0xb08cff, aggression: 0.95 },
-    ],
+    roster: AI_ROSTER,
     /**
      * The player's slot on the 8-slot starting grid (0-based). Row 3: the
      * player starts mid-pack, so Easy is still comfortable to win from and

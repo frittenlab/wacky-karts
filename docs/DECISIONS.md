@@ -2,6 +2,86 @@
 
 Format: one line of context, one line of decision.
 
+## M14 - Characters and karts
+
+- **Context:** Kart stats must "noticeably change how the kart drives"
+  while the lap-time spread across all 32 character+kart combinations
+  stays within ~5% (PLAN.md M14) - and §4.2 allows ±8% top-speed
+  variance, a much looser band.
+  **Decision:** The 5% lap-spread bound is the binding constraint; the
+  ±8% speed band is trivially satisfied inside it. Stats map to physics
+  through per-point slopes in `CONFIG.stats` (speed 0.022, accel 0.07,
+  turn 0.045, drift charge 0.09, weight 0.11 per point from centre 3),
+  tuned against the balance sim until the worst measured spread was
+  3.8% (neon-skyway) with all multipliers inside ±25%. The tension is
+  deliberate: "noticeable" lives in acceleration, drift charge and
+  weight feel, not raw lap delta.
+
+- **Context:** 288 pre-M14 tests pin exact physics; any stat leakage
+  into stats-less karts would break them.
+  **Decision:** `KartOptions.stats` is optional and defaults to
+  `NEUTRAL_STATS` (all multipliers exactly 1), and Classic + medium
+  class resolves to all 1.0 - so the M12 default combination and every
+  legacy test keep byte-identical behaviour. Stats are resolved once
+  (`resolveStats`) and injected; the physics never reads the roster.
+
+- **Context:** Weight must matter in collisions without breaking the
+  "karts separate to exactly 2× radius" invariant.
+  **Decision:** The collision push is split by relative mass:
+  `shareA = 2·wB/(wA+wB)` (shares sum to 2, so total separation is
+  unchanged); spin-out drag and Storm-slow are divided by `weightMul`.
+
+- **Context:** Types for the roster are needed by both `config.ts`
+  (AI roster) and `kart/roster.ts` (stat core); a naive split creates
+  an import cycle.
+  **Decision:** `WeightClass` / `KartBodyId` / `AiRosterEntry` live in
+  `config.ts`; `roster.ts` imports `CONFIG` at runtime (one direction
+  only). The AI roster entries gained `weightClass` + `preferredKart`
+  in place, so `AIController`'s name-based persona lookup is unchanged.
+
+- **Context:** The player's default character becomes an AI when the
+  player picks a roster character, and its kart name must not collide
+  with the player's (results/standings key off names).
+  **Decision:** The customisable racer is "Rookie" (`id: 'rookie'`)
+  whenever the AI fields it; the player's own kart keeps the
+  setup-screen name. Colours: Rookie takes the setup palette colour,
+  roster characters their fixed livery.
+
+- **Context:** Karts persist across GP races, so the selection must not
+  rebuild the field mid-cup.
+  **Decision:** `rebuildKarts()` runs only at construction and on a
+  select-screen confirm; GP races reuse `this.karts`, which is exactly
+  the "choice stays for all three races" requirement. Verified by the
+  GP e2e (no select screen between races).
+
+- **Context:** The select screen needs a 3D turntable, but the race
+  `Renderer` owns a full scene/camera/light rig.
+  **Decision:** `ui/selectScreen.ts` has its own tiny
+  `THREE.WebGLRenderer` (alpha, 320px canvas, hemi+ambient+sun) running
+  a private rAF loop while visible; it never coexists with a race, and
+  the shared singleton geometries make model swaps cheap. The screen is
+  pure cursor state like `SetupScreen` - input handling, persistence
+  and the race start live in `core/Game`.
+
+- **Context:** Character/kart models and animations must live under
+  `render/characters/` and `render/karts/` (§4.9), but the M8
+  singleton-geometry discipline must survive the split.
+  **Decision:** `render/materials.ts` holds the shared material cache;
+  `render/karts/` builds the 4 chassis (per-body wheel radius, seat
+  offset, distinct rear silhouettes); `render/characters/` builds the 8
+  drivers on one shared rig (lean / look back / landing bounce / flail
+  / celebrate) with per-character flourishes (blinking antenna, scarf
+  flaps, chimney puffs) as `tick` hooks. `render/kartModel.ts` is now
+  pure composition. Name labels above nearby AI karts are DOM elements
+  projected in `raceView` (within 32 u of the player, fading with
+  distance).
+
+- **Context:** Driver celebrate/droop needs the finishing place, but
+  `RaceView.render` only receives karts.
+  **Decision:** `Game.render` derives `finishPlaces` (rank among
+  non-null finish times) each frame and passes it as a new final
+  parameter, defaulting to `[]` - a pure read, no layering change.
+
 ## M13 - Scenery, sky, trackside banners and the rename to "Wacky Karts"
 
 - **Context:** M12 race outcomes are pinned by median-of-5 assertions at
