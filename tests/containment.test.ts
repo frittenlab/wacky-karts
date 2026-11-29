@@ -6,6 +6,7 @@ import { Kart } from '../src/kart/Kart';
 import { ItemSystem } from '../src/items/ItemSystem';
 import { Race } from '../src/race/Race';
 import { barrierKindFor, planBarriers } from '../src/track/barriers';
+import { makeSelfCuts } from '../src/track/crossings';
 import { Spline } from '../src/track/spline';
 import { DECK_SURFACE, surfaceHeightAt } from '../src/track/surface';
 import { SplineTrackQuery, tInRange } from '../src/track/TrackQuery';
@@ -279,8 +280,20 @@ describe('M9 containment (PLAN.md §7)', () => {
         }
       });
 
-      it('lines the boundary with barriers within 0.5 u (and never in the gaps)', () => {
-        const barriers = planBarriers(def, spline);
+      it('lines the boundary with barriers within 0.5 u (and never in the gaps or on branch roads)', () => {
+        // M14: the barrier chain must clear every branch roadway, exactly
+        // like the wall ribbon it decorates - before the fix, rocks stood
+        // on the Dune Canyon branch roads at each fork mouth.
+        const branches = (def.altRoutes ?? []).map(
+          (alt) => new Spline(alt.points, CONFIG.track.samplesPerSegment, false),
+        );
+        const forkSlack = CONFIG.track.wallMargin * 0.5;
+        const onBranchRoad = (x: number, z: number): boolean =>
+          branches.some((other) => {
+            const n = other.nearest(x, z);
+            return Math.abs(n.lateral) < n.width / 2 + forkSlack;
+          });
+        const barriers = planBarriers(def, spline, branches);
         const kind = barrierKindFor(def.scenery ?? 'forest');
         if (kind === 'none') {
           expect(barriers).toEqual([]);
@@ -289,6 +302,10 @@ describe('M9 containment (PLAN.md §7)', () => {
         expect(barriers.length).toBeGreaterThan(0);
         const surface = def.offroadSurface ?? DECK_SURFACE;
         for (const b of barriers) {
+          expect(
+            onBranchRoad(b.x, b.z),
+            `barrier on a branch roadway at (${b.x.toFixed(1)}, ${b.z.toFixed(1)})`,
+          ).toBe(false);
           const p = spline.getPointAt(b.t);
           const lateral = b.side * boundaryOf(p.width);
           const wallX = p.pos.x + p.normal.x * lateral;
@@ -309,8 +326,53 @@ describe('M9 containment (PLAN.md §7)', () => {
             );
           }
         }
-        // Coverage: every walled sample has a barrier nearby on each side.
+        // Coverage: every walled sample has a barrier nearby on each
+        // side, except within the edge band of a legitimate chain gap:
+        // a no-wall range, a branch roadway crossing the wall line
+        // (fork and rejoin mouths, M14), or the route's own lower
+        // roadway's kart corridor (M14 self cut). Inside those the
+        // chain's guarantee is spacing + grid, not maxGap - the
+        // placement lattice can leave the last tyre up to a full
+        // spacing before a gap's leading edge (M14 play-test audit).
         const maxGap = CONFIG.barriers.spacingU * 0.75 + 0.5;
+        const selfCuts = makeSelfCuts(spline);
+        const barrierH =
+          kind === 'tyres'
+            ? CONFIG.barriers.tyreStacks * 0.3 + 0.3
+            : 1.2 * CONFIG.barriers.rockMaxScale;
+        const skipBand = CONFIG.barriers.spacingU + 0.55;
+        const gapPts: { x: number; z: number }[][] = [[], []];
+        const steps = Math.max(64, Math.ceil(spline.totalLength / 0.5));
+        for (let g = 0; g < steps; g++) {
+          const t = g / steps;
+          const p = spline.getPointAt(t);
+          const noWall = def.noWallRanges.some((r) => tInRange(t, r));
+          for (const side of [-1, 1] as const) {
+            const lateral = side * boundaryOf(p.width);
+            const x = p.pos.x + p.normal.x * lateral;
+            const z = p.pos.z + p.normal.z * lateral;
+            if (noWall || onBranchRoad(x, z)) {
+              gapPts[side === -1 ? 0 : 1]!.push({ x, z });
+              continue;
+            }
+            const baseY = surfaceHeightAt(surface, {
+              pos: p.pos,
+              width: p.width,
+              lateral,
+              bank: p.bank,
+            });
+            if (
+              selfCuts(
+                x,
+                z,
+                baseY,
+                baseY + barrierH,
+                p.pos.y + side * (p.width / 2) * Math.tan(p.bank),
+              )
+            )
+              gapPts[side === -1 ? 0 : 1]!.push({ x, z });
+          }
+        }
         for (let i = 0; i < spline.samples.length; i++) {
           const s = spline.samples[i]!;
           if (def.noWallRanges.some((g) => tInRange(s.t, g))) continue;
@@ -318,6 +380,8 @@ describe('M9 containment (PLAN.md §7)', () => {
             const lateral = side * boundaryOf(s.width);
             const wallX = s.pos.x + s.normal.x * lateral;
             const wallZ = s.pos.z + s.normal.z * lateral;
+            const band = gapPts[side === -1 ? 0 : 1]!;
+            if (band.some((p) => Math.hypot(p.x - wallX, p.z - wallZ) <= skipBand)) continue;
             const nearest = Math.min(
               ...barriers
                 .filter((b) => b.side === side)

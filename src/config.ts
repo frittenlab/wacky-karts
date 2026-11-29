@@ -175,7 +175,13 @@ const AI_DIFFICULTY_PRESETS: Record<'easy' | 'normal' | 'hard', AiDifficultyPres
     ramPerRaceRange: [0, 5],
   },
   normal: {
-    speedMul: 0.97,
+    // M14 play-test retune (0.97 -> 0.963): the elevated-deck rule
+    // keeps wide-running AI on deck-level shoulders beside elevated
+    // road, removing the fall-and-respawn disasters from their laps on
+    // meadow-loop's hills (~0.4 s/lap on best laps). The pace give-back
+    // restores the M12 normal-vs-hard >= 6% lap spread and the clean
+    // reference's 3rd-5th position band; Easy and Hard are untouched.
+    speedMul: 0.963,
     steerGain: 1.75,
     driftCurvatureMul: 0.9,
     // Route commitment (M12): Normal hesitates at the risky shortcut -
@@ -599,6 +605,16 @@ export const CONFIG = {
     wallMargin: 6,
     wallHeight: 1.3,
     curbWidth: 0.7,
+    /**
+     * Road height above the terrain past which the runoff stops blending
+     * down and holds deck level instead (M14 play-test fix): a road this
+     * clearly elevated has no drivable off-road strip beside it - leaving
+     * the deck means the wall or the fall, never a cruise down the
+     * embankment to the floor and back. Deliberately equal to
+     * bridge.minClearanceU so the deck shoulder and the bridge
+     * under-structure (pillars, girders) always appear together.
+     */
+    elevatedDeckU: 2.5,
     groundSize: 600,
     /** Window (in samples) for hinted nearest-point searches. */
     nearestWindow: 40,

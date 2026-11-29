@@ -82,6 +82,102 @@ Format: one line of context, one line of decision.
   non-null finish times) each frame and passes it as a new final
   parameter, defaulting to `[]` - a pure read, no layering change.
 
+## fix(M14) - Play-test fixes
+
+- **Context:** The select screen overflowed a 1280x720 window: hero art
+  and card heights were sized in vh units that only fit very tall
+  viewports.
+  **Decision:** `styles.css` clamps the scale with `min()`-based vh/vw
+  expressions so the layout fits completely at 1280x720 and larger; a
+  Playwright fit test measures DOM bounding boxes at 1280x720,
+  1280x600 and 1920x1080 (no screenshots).
+
+- **Context:** Elevated road sections (the Dune Canyon bridge) allowed
+  driving off the deck onto a drivable embankment and rejoining the
+  road further on - the play report's "drive off the bridge and back
+  on". The user's rule: wherever road runs clearly elevated above the
+  ground there is no off-road strip beside it; leaving the deck means
+  wall or fall.
+  **Decision:** `CONFIG.track.elevatedDeckU` (2.5) gates a deck rule in
+  `surfaceHeightAt`: when a road edge sits that far above the terrain,
+  the drivable surface on that side is the banked road plane extended
+  out to the wall line (deck behaviour), never a blend down to terrain.
+  Bridge-like straights become open edges via `noWallRanges` (fall +
+  M9 respawn); the carousel and switchbacks stay walled as canyon
+  shelf with a visible rock barrier. Walls/barriers on walled elevated
+  sections are re-based onto the deck shoulder. Physics-only; all
+  render geometry follows the same `surfaceHeightAt`.
+
+- **Context:** Brown barrier stones lay on the Dune Canyon branch
+  roads: `planBarriers` (M9) predated M11 alt routes and only knew the
+  main spline.
+  **Decision:** `planBarriers` is route-aware (`extraRoutes`), skips
+  fork windows height-blind, and advances its stride anchor across
+  gaps; barriers keep off every route's roadway (regression test
+  drives every elevated arc off the deck and audits placements
+  against every route sample).
+
+- **Context:** The M6 wall renderer's index builder divided the
+  position-float count by 6 instead of 12, so half of every wall's
+  indices referenced nonexistent vertices. Headless tests missed it
+  (grid lookups are NaN-silent); in-browser WebGL rejects the draw, so
+  walls silently vanished.
+  **Decision:** Fixed the divisor (12 floats per quad) and added a
+  regression test asserting every wall-mesh index stays inside its
+  vertex buffer with finite vertex data.
+
+- **Context:** The deck rule lifts banked skirt lips above road-edge
+  level (Meadow fork mouths, dy 1.51 vs the 1.5 guard), which would
+  cut legitimate skirt/girder geometry at fork mouths.
+  **Decision:** `ribbonQuadBlocked` (skirt) and the girder `roadY` use
+  `Math.max(edge levels, yHi/yTop)` - "clearly below" measured from
+  the structure's own top. The wall keeps its edge-based measure
+  (zero violations).
+
+- **Context:** A track crossing itself (Meadow figure-8) needs the
+  same visual cuts at the over/under as distinct-route crossings.
+  **Decision:** `SELF_CROSSING_MIN_DY_U` (0.75) in `crossings.ts`;
+  `makeSelfCuts` shares `hashRoutes`/`cutsFromGrid` with
+  `makeCrossingCuts` and is applied to walls, skirts, edge-light
+  posts, girders and `planBarriers` skips. Visual-only; physics
+  untouched.
+
+- **Context:** Barrier spacing measured along the centerline arc
+  under-spaced the outside of tight turns ~2x (Dune hairpin: 3 u
+  apart in arc, ~7 u along the wall).
+  **Decision:** The barrier stride accumulates `wallDist` along the
+  wall line's XZ polyline; accumulation across fork/self skips makes
+  the chain resume at a gap's far edge.
+
+- **Context:** The containment coverage test asserted max-gap using
+  spacingU alone, which fails legitimately near gaps (no-wall ranges,
+  branch-road crossings, self-cuts) where the lattice guarantee is
+  spacing + grid, not maxGap.
+  **Decision:** skipBand exclusion model: gap points precomputed on
+  the same 0.5 u grid; samples within `skipBand = spacingU + 0.55` of
+  any gap point are excluded from the max-gap assertion.
+
+- **Context:** `planPillars` y-guard rejected pillars whose base sat
+  below an own-route sample's road level (self-exclusion missing) or,
+  on other routes, over-applied that guard at crossing t values.
+  **Decision:** Route-aware y-guard: own-route samples keep
+  self-exclusion; other-route samples drop it entirely.
+
+- **Context:** The deck rule removed fall-off-the-hill disasters from
+  wide-running Normal AI laps on meadow-loop (~0.4 s/lap on best
+  laps), pushing the clean reference's median position to 6th (band
+  3rd-5th) and eroding the normal-vs-hard >= 6% lap spread below 6%.
+  Mean position was unchanged - a reshuffled mid-pack, not a pace
+  shift - but both measured M12 targets drifted, which sanctions a
+  retune.
+  **Decision:** `normal.speedMul` 0.97 -> 0.963 (~0.7% give-back)
+  restores the position medians (4/3/4) and the lap spreads on all
+  three tracks; Easy/Hard and the tier spreads (which slowing Normal
+  only widens) are untouched. Rejected on the way: `startDelaySec`
+  2.2 -> 2.5 (provably below the sim's noise floor - byte-identical
+  results) and `wobbleMul` 1.1+ (re-rolls Dune/Neon fork route
+  distributions and breaks their spreads).
+
 ## M13 - Scenery, sky, trackside banners and the rename to "Wacky Karts"
 
 - **Context:** M12 race outcomes are pinned by median-of-5 assertions at

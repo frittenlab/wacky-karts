@@ -188,6 +188,69 @@ test('menus lead into a drivable race on the selected track', async ({ page }) =
   await expect(page.locator('.pause-overlay')).toBeHidden();
 });
 
+/** Title -> Main Menu -> Single Race setup -> START -> select screen. */
+async function openSelect(page: Page): Promise<void> {
+  await page.goto('/');
+  await expect(page.locator('.screen-title')).toBeVisible();
+  await press(page, 'Enter'); // title -> main menu
+  await expect(page.locator('.screen-menu')).toBeVisible();
+  await press(page, 'Enter'); // Single Race (default selection)
+  await expect(page.locator('.screen-setup')).toBeVisible();
+  await press(page, 'ArrowDown'); // Track -> Difficulty
+  await press(page, 'ArrowDown'); // Difficulty -> Colour
+  await press(page, 'ArrowDown'); // Colour -> START
+  await press(page, 'Enter'); // START -> character select (M14)
+  await expect(page.locator('.screen-select')).toBeVisible();
+}
+
+/**
+ * The select screen must fit completely in the plan's minimum window
+ * (1280x720, PLAN.md) and larger: every element's bounding box sits
+ * inside the viewport. Pure DOM measurement, no screenshots.
+ *
+ * 1280x600 models the reported failure: a 1280x720 OS window whose
+ * browser chrome leaves ~600px of viewport.
+ */
+test('select screen fits the viewport at 1280x720 and 1920x1080', async ({ page }) => {
+  for (const size of [
+    { width: 1280, height: 720 },
+    { width: 1280, height: 600 },
+    { width: 1920, height: 1080 },
+  ]) {
+    await page.setViewportSize(size);
+    await openSelect(page);
+    const report = await page.evaluate(() => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const root = document.querySelector('.screen-select');
+      if (!root) return { vw, vh, offenders: ['select screen missing'] };
+      const offenders: string[] = [];
+      const elements = [root, ...Array.from(root.querySelectorAll('*'))];
+      for (const el of elements) {
+        const box = el.getBoundingClientRect();
+        if (box.width === 0 && box.height === 0) continue;
+        const label =
+          el.tagName.toLowerCase() +
+          (typeof el.className === 'string' && el.className
+            ? '.' + el.className.trim().replace(/\s+/g, '.')
+            : '');
+        const over = [
+          box.left < -0.5 ? `left ${box.left.toFixed(0)}` : '',
+          box.top < -0.5 ? `top ${box.top.toFixed(0)}` : '',
+          box.right > vw + 0.5 ? `right ${box.right.toFixed(0)} > ${vw}` : '',
+          box.bottom > vh + 0.5 ? `bottom ${box.bottom.toFixed(0)} > ${vh}` : '',
+        ].filter(Boolean);
+        if (over.length > 0) offenders.push(`${label} [${over.join(', ')}]`);
+      }
+      return { vw, vh, offenders };
+    });
+    expect(
+      report.offenders,
+      `${report.vw}x${report.vh}: every select-screen element must sit inside the viewport`,
+    ).toEqual([]);
+  }
+});
+
 test('single race results offer retry, track select and main menu', async ({ page }) => {
   await startSingleRace(page);
 

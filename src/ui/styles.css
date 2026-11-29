@@ -605,18 +605,36 @@ canvas {
   color: #c9d4e4;
 }
 
-/* --- Select screen (M14) ---------------------------------------------------- */
+/* --- Select screen (M14) ------------------------------------------------------
+   Scales with the viewport: every size below is clamped in vh so the
+   screen fits the plan's minimum 1280x720 window even with ~100px of
+   browser chrome (a ~600px viewport, the reported play-test failure)
+   and stays proportional on larger displays. */
+
+.screen-select {
+  padding: 16px;
+}
+
+.screen-select .menu-title {
+  font-size: clamp(28px, 5.4vh, 52px);
+  margin-bottom: clamp(16px, 3.5vh, 40px);
+}
+
+.screen-select .screen-hint {
+  margin-top: clamp(14px, 3.4vh, 34px);
+  font-size: clamp(13px, 2.4vh, 16px);
+}
 
 .select-panel {
   display: flex;
   align-items: center;
-  gap: 56px;
+  gap: clamp(24px, 5vh, 56px);
 }
 
 .select-left {
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: clamp(16px, 3.4vh, 26px);
 }
 
 .select-grid {
@@ -630,10 +648,10 @@ canvas {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  width: 118px;
-  padding: 14px 8px;
+  width: clamp(96px, 16.5vh, 118px);
+  padding: clamp(8px, 1.8vh, 14px) 8px;
   border-radius: 12px;
-  font-size: 19px;
+  font-size: clamp(15px, 2.6vh, 19px);
   font-weight: 700;
   color: #c9d4e4;
 }
@@ -650,8 +668,8 @@ canvas {
 }
 
 .select-swatch {
-  width: 34px;
-  height: 34px;
+  width: clamp(26px, 4.6vh, 34px);
+  height: clamp(26px, 4.6vh, 34px);
   border-radius: 50%;
   border: 3px solid rgba(255, 255, 255, 0.55);
 }
@@ -662,9 +680,9 @@ canvas {
 }
 
 .select-kart {
-  padding: 12px 20px;
+  padding: clamp(8px, 1.8vh, 12px) 20px;
   border-radius: 12px;
-  font-size: 19px;
+  font-size: clamp(15px, 2.6vh, 19px);
   font-weight: 700;
   color: #9fb0c8;
 }
@@ -679,24 +697,26 @@ canvas {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: clamp(8px, 1.8vh, 12px);
 }
 
 .select-preview {
+  width: min(320px, 42vh);
+  height: min(320px, 42vh);
   border: 2px solid #3a4660;
   border-radius: 14px;
   background: radial-gradient(circle at 50% 62%, #1c2434 0%, #0d1017 72%);
 }
 
 .select-name {
-  font-size: 26px;
+  font-size: clamp(20px, 3.4vh, 26px);
   font-weight: 900;
   font-style: italic;
   color: #ffd84d;
 }
 
 .select-class {
-  font-size: 15px;
+  font-size: clamp(12px, 2.2vh, 15px);
   color: #9fb0c8;
   text-transform: capitalize;
 }
@@ -714,8 +734,8 @@ canvas {
 }
 
 .stat-label {
-  width: 64px;
-  font-size: 13px;
+  width: 4.9em;
+  font-size: clamp(11px, 2vh, 13px);
   font-weight: 700;
   letter-spacing: 0.08em;
   color: #9fb0c8;
@@ -727,8 +747,8 @@ canvas {
 }
 
 .stat-bar i {
-  width: 26px;
-  height: 10px;
+  width: clamp(20px, 3.4vh, 26px);
+  height: clamp(7px, 1.5vh, 10px);
   border-radius: 3px;
   background: #2a3242;
 }

@@ -5,7 +5,7 @@ import type { TrackDef, TrackTheme } from '../track/TrackDef';
 import { tInRange, trackZones, type TrackZones } from '../track/TrackQuery';
 import { DECK_SURFACE, surfaceHeightAt, type OffroadSurface } from '../track/surface';
 import { barrierKindFor, planBarriers } from '../track/barriers';
-import { makeCrossingCuts, type CrossingCutFn } from '../track/crossings';
+import { makeCrossingCuts, makeSelfCuts, type CrossingCutFn } from '../track/crossings';
 import { planGantry } from '../track/gantry';
 import { propGroundY } from '../track/scenery';
 import { planPillars } from '../track/solids';
@@ -78,10 +78,19 @@ function ribbonQuadBlocked(
   const yLo = Math.min(e0.iy, e0.oy, e1.iy, e1.oy);
   const yHi = Math.max(e0.iy, e0.oy, e1.iy, e1.oy);
   // The owning road's level at the structure's lateral position
-  // (banked surface, clamped to the tarmac) - not the centre-line y.
+  // (banked surface, clamped to the tarmac) - not the centre-line y -
+  // but never below the ribbon's own top: the M14 elevated-deck rule
+  // extends the banked plane past the tarmac, so a banked section's
+  // skirt lip sits ABOVE its road edge. "Clearly below" must be
+  // measured from where the structure actually is - at the Meadow
+  // fork mouths the branch dives 1.5 u under the lifted lip while
+  // sitting within 1.5 u of the edge level, and the edge-based
+  // measure let the lip slice the branch's kart corridor (M14
+  // play-test audit, caught by the M13 corridor test).
   const roadY = Math.max(
     roadLevelY(spline.samples[i]!, e0.iOff),
     roadLevelY(spline.samples[j]!, e1.iOff),
+    yHi,
   );
   for (const [s, e] of [
     [spline.samples[i]!, e0],
@@ -214,7 +223,12 @@ function buildWall(
   }
 
   const indices: number[] = [];
-  for (let q = 0; q < positions.length / 6; q++) {
+  // Each quad pushed 4 vertices (12 floats); the loop bound was / 6
+  // from M6 - half the index buffer referenced nonexistent vertices
+  // and WebGL rejected the whole draw. Found by the M14 play-test
+  // audit's mesh traversal (headless NaN points silently no-op in the
+  // sample grid, so every earlier geometry test missed it).
+  for (let q = 0; q < positions.length / 12; q++) {
     const a = q * 4;
     indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
   }
@@ -407,6 +421,12 @@ function buildRoadway(
           }
           return false;
         };
+  // M14 play-test fix: the crossing cut for this route's own arcs - a
+  // self-crossing (figure-8, hairpin pinch) has no fork seam to protect,
+  // so its threshold is lower than CROSSING_MIN_DY_U. Applied wherever
+  // the M13 crossing cut applies, so nothing of this road slices its own
+  // lower roadway's kart corridor.
+  const selfCuts = makeSelfCuts(spline);
 
   // Road (banked: exactly the plane kart physics drives on).
   const roadMat = new THREE.MeshStandardMaterial({
@@ -437,30 +457,41 @@ function buildRoadway(
   });
   const cw = CONFIG.track.curbWidth;
   const wallOff = (s: SplineSample): number => half(s) + CONFIG.track.wallMargin;
+  // M14 play-test fix: in no-wall ranges the visible ground ends at the
+  // physics fall lip (road edge + fall.edgeMargin) - karts fall exactly
+  // there, so no off-road strip may render beyond it. On elevated
+  // sections the surviving strip holds deck level (surfaceHeightAt), so
+  // the road reads as a bridge deck with a clean lip, not an embankment.
+  // Walled sections keep the full runoff out to the wall line.
+  const skirtOut = (s: SplineSample): number =>
+    zones.noWall.some((g) => tInRange(s.t, g)) ? half(s) + CONFIG.fall.edgeMargin : wallOff(s);
   // M13 fix: skirt quads that would drape through a lower roadway's
   // kart corridor are dropped, so the road under a bridge stays visible
-  // and nothing green slices through it.
+  // and nothing green slices through it. The M14 self cut extends this
+  // to the route's own lower arcs (near-level figure-8 crossings).
+  const skirtBlocked: CrossingCutFn = (x, z, yLo, yHi, roadY) =>
+    cuts(x, z, yLo, yHi, roadY) || selfCuts(x, z, yLo, yHi, roadY);
   const skirtR = buildRibbon(
     spline,
     (s) => half(s) + cw,
-    wallOff,
+    skirtOut,
     0,
     skirtMat,
     undefined,
     (s, off) => surfY(s, off) + 0.015 + yEpsilon,
-    cuts,
+    skirtBlocked,
   );
   skirtR.name = 'skirt';
   group.add(skirtR);
   const skirtL = buildRibbon(
     spline,
-    (s) => -wallOff(s),
+    (s) => -skirtOut(s),
     (s) => -half(s) - cw,
     0,
     skirtMat,
     undefined,
     (s, off) => surfY(s, off) + 0.015 + yEpsilon,
-    cuts,
+    skirtBlocked,
   );
   skirtL.name = 'skirt';
   group.add(skirtL);
@@ -503,7 +534,8 @@ function buildRoadway(
   // terrain at the boundary (M9); night tracks get a faint glow. Where
   // another route's road crosses the wall line (fork entrances), the quad
   // is cut so the branch stays drivable-looking (M11); the M13 crossing
-  // cut additionally drops quads that slice a lower road's corridor.
+  // cut additionally drops quads that slice a lower road's corridor, and
+  // the M14 self cut does the same over the route's own lower arcs.
   const wallMat = new THREE.MeshStandardMaterial({
     color: theme.wallColor,
     roughness: 0.9,
@@ -512,7 +544,9 @@ function buildRoadway(
     emissiveIntensity: theme.night ? CONFIG.markings.nightWallGlow : 0,
   });
   const wallBlocked: CrossingCutFn = (x, z, yLo, yHi, roadY) =>
-    (onOtherRoad?.(x, z) ?? false) || cuts(x, z, yLo, yHi, roadY);
+    (onOtherRoad?.(x, z) ?? false) ||
+    cuts(x, z, yLo, yHi, roadY) ||
+    selfCuts(x, z, yLo, yHi, roadY);
   const wallR = buildWall(
     spline,
     wallOff,
@@ -612,14 +646,24 @@ function buildRoadway(
       for (let t = zone.from; t < zone.to; t += spacing) {
         for (const side of [-1, 1]) {
           const p = spline.getPointAt(t);
-          const off = side * (p.width / 2 + CONFIG.track.wallMargin * 0.5);
+          // M14: posts stand just inside the fall lip on the narrowed
+          // skirt (the skirt now ends at the lip in no-wall ranges), so
+          // they always have ground under them and mark the exact edge
+          // karts fall from.
+          const off = side * (p.width / 2 + CONFIG.fall.edgeMargin - 0.3);
           const x = p.pos.x + p.normal.x * off;
           const z = p.pos.z + p.normal.z * off;
           // Posts never stand on another route's road (fork overlaps,
-          // M11) nor inside a lower road's corridor under a bridge (M13).
+          // M11) nor inside a lower road's corridor under a bridge (M13)
+          // or over this route's own lower arcs (M14 self cut).
           if (onOtherRoad?.(x, z)) continue;
           const base = surfY(p, off);
-          if (cuts(x, z, base, base + 0.7, roadLevelY(p, off))) continue;
+          const postRoadY = roadLevelY(p, off);
+          if (
+            cuts(x, z, base, base + 0.7, postRoadY) ||
+            selfCuts(x, z, base, base + 0.7, postRoadY)
+          )
+            continue;
           posts.push({ x, y: base + 0.35, z });
         }
       }
@@ -794,9 +838,12 @@ function buildBridges(
           bank: sample.bank,
         });
         // Owning road level at the girder's lateral position (banked
-        // surface, clamped to the tarmac): on a banked bridge the edge
-        // girder sits at edge height, not centre-line height.
-        pts.push({ x, z, yTop, roadY: roadLevelY(sample, off) });
+        // surface, clamped to the tarmac), but never below the girder's
+        // own top: the M14 elevated-deck rule extends the banked plane
+        // past the tarmac, so on a banked bridge the girder top sits
+        // above the edge level and "clearly below" must be measured
+        // from the structure itself (M14 play-test audit).
+        pts.push({ x, z, yTop, roadY: Math.max(roadLevelY(sample, off), yTop) });
       }
       // M13 fix: drop the girder strip where it would slice a lower
       // road's corridor at a crossing (keeps the arch look elsewhere).
@@ -969,9 +1016,14 @@ export function buildTrack(def: TrackDef, spline: Spline): THREE.Group {
   });
 
   // Bridge under-structure for every route (M11). Each route's pillars
-  // avoid all the other routes' roadways below.
+  // avoid all the other routes' roadways below; the girder cut also
+  // opens over the route's own lower arcs (M14 self cut), so a banked
+  // figure-8 leg never overhangs its own road below.
   for (const route of routes) {
-    const bridges = buildBridges(route, surface, theme, groundY, routes, cuts);
+    const routeSelfCuts = makeSelfCuts(route);
+    const routeBlocked: CrossingCutFn = (x, z, yLo, yHi, roadY) =>
+      cuts(x, z, yLo, yHi, roadY) || routeSelfCuts(x, z, yLo, yHi, roadY);
+    const bridges = buildBridges(route, surface, theme, groundY, routes, routeBlocked);
     if (bridges) group.add(bridges);
   }
 
@@ -980,8 +1032,10 @@ export function buildTrack(def: TrackDef, spline: Spline): THREE.Group {
   if (tunnels) group.add(tunnels);
 
   // Barriers at the containment boundary (M9): tyre walls / rock slabs,
-  // instanced. Planned by the pure, unit-tested track/barriers.ts.
-  const barriers = planBarriers(def, spline);
+  // instanced. Planned by the pure, unit-tested track/barriers.ts; the
+  // branch splines are passed so the chain gaps at fork mouths exactly
+  // where the wall ribbon does (M14 play-test fix).
+  const barriers = planBarriers(def, spline, routes.slice(1));
   if (barriers.length > 0) {
     const kind = barrierKindFor(def.scenery);
     const dummy = new THREE.Object3D();

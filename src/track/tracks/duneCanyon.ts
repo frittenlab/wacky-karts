@@ -6,7 +6,10 @@ import { Spline } from '../spline';
  * Dune Canyon (PLAN.md §4.4, M11): medium. A long sandy-floor straight
  * runs into the climbing carousel and the winding upper switchbacks,
  * through a rock-arch tunnel on the high traverse, then down a two-ramp
- * straight-leg descent back into the wide floor bowl. Two alternative
+ * straight-leg descent back into the wide floor bowl. The bridge-like
+ * elevated straights - the traverse outside the tunnel and the descent
+ * legs past their ramp landings - run rail-less: leaving the deck is a
+ * fall and the M9 rescue (M14). Two alternative
  * routes cut corners: a ramp-over-gap shortcut across the carousel (boost
  * pad feeds a launch ramp onto a narrow rail-less plank over the chasm)
  * and a cliff ledge that forks at the descent and cuts the diagonal over
@@ -147,7 +150,24 @@ function build(): TrackDef {
       { t: tNear(spline, 178, 58) },
     ],
     jumpRamps: [{ t: tNear(spline, -267, -30) }, { t: tNear(spline, -190, -148) }],
-    noWallRanges: [],
+    // Open bridge edges (M14 play-test fix): the elevated straights that
+    // read as bridges - the high traverse outside the rock tunnel and both
+    // descent legs outside the pad/ramp approach-and-landing windows - drop
+    // their walls, so leaving the deck is a fall and the M9 rescue. The
+    // carousel, switchbacks, tunnel and every ramp run stay walled (the
+    // ramp straights keep their designed walled approach and landing).
+    noWallRanges: [
+      // High traverse, east of the tunnel (last switchback exit -> arch).
+      { from: tNear(spline, -84, 95), to: tNear(spline, -126, 102) },
+      // High traverse, west of the tunnel -> turn-1 entry.
+      { from: tNear(spline, -196, 93), to: tNear(spline, -244, 73) },
+      // Descent leg 1: from turn 2 (past every boosted ramp-1 landing, the
+      // farthest measured at t+0.028) up to the ramp-2 approach.
+      { from: tNear(spline, -267, -85), to: tNear(spline, -208, -141) },
+      // Descent leg 2: from the bowl entry (past every boosted ramp-2
+      // landing) down to where the road sinks back to the canyon floor.
+      { from: tNear(spline, -140, -168), to: tNear(spline, -111, -184) },
+    ],
     hazards: [
       // Sand drifts across the winding upper section. All sit outside
       // the branches' join windows: sand zones are main-route arc ranges

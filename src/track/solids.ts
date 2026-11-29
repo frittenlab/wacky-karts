@@ -90,8 +90,18 @@ export function planPillars(
     if (s.pos.y - groundY < minClear) continue;
     let blocked = false;
     for (const route of routes) {
+      // The y-guard has two meanings. For this spline's own samples it
+      // is the self-exclusion that lets a pillar hold up its own deck
+      // (and still blocks lower self-crossing arcs, figure-8). For
+      // OTHER routes there is no self to exclude, so the guard is
+      // dropped entirely: a branch roadway blocks a pillar at any
+      // height - most importantly the near-level fork seam, where the
+      // branch joins at deck height and the y-guard's 1 u window used
+      // to let pillars stand flush through the branch tarmac (M14
+      // play-test audit).
+      const own = route === spline;
       for (const smp of route.samples) {
-        if (smp.pos.y >= s.pos.y - 1) continue;
+        if (own && smp.pos.y >= s.pos.y - 1) continue;
         const dx = s.pos.x - smp.pos.x;
         const dz = s.pos.z - smp.pos.z;
         const clear = smp.width / 2 + radius + 0.5;
