@@ -9,6 +9,7 @@ import { DECK_SURFACE, type OffroadSurface } from '../track/surface';
 import { ChaseCamera } from './ChaseCamera';
 import { createKartModel, type KartModel } from './kartModel';
 import { Renderer } from './Renderer';
+import { createSky, type SkyHandles } from './sky';
 import { DriftSparks } from './sparks';
 import { buildTrack } from './TrackBuilder';
 import { DebugOverlay, type DebugTelemetry } from './debugOverlay';
@@ -36,6 +37,8 @@ export class RaceView {
   private readonly debug: DebugOverlay;
   private readonly visuals: KartVisual[] = [];
   private trackGroup: THREE.Group | null = null;
+  /** M13 sky (dome, clouds, distant layers); disposed with the track. */
+  private sky: SkyHandles | null = null;
   /** Kart body colours, parallel to `visuals` (for the debug markers). */
   private kartColors: readonly number[] = [];
   /** Off-road surface of the loaded track, for the debug readout (M9). */
@@ -145,25 +148,44 @@ export class RaceView {
 
   /** Build and add all track meshes for a track definition. */
   loadTrack(def: TrackDef, spline: Spline): void {
-    if (this.trackGroup) {
-      this.renderer.remove(this.trackGroup);
-      this.trackGroup.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          // Scenery instanced meshes share module-level geometries across
-          // track loads (M8); only per-track geometry is freed here.
-          if (!obj.userData.sharedGeometry) obj.geometry.dispose();
-          const mat = obj.material;
-          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-          else mat.dispose();
-        }
-      });
-    }
+    this.disposeTrackVisuals();
     this.renderer.setTheme(def.theme);
     this.beamMaterial.color.set(def.theme.accentColor);
     this.surface = def.offroadSurface ?? DECK_SURFACE;
     this.trackGroup = buildTrack(def, spline);
     this.renderer.add(this.trackGroup);
+    this.sky = createSky(def.theme, def.scenery ?? 'forest');
+    this.renderer.add(this.sky.group);
     this.debug.loadTrack(spline, this.surface);
+  }
+
+  /**
+   * Free the current track meshes and sky (shared module-level scenery
+   * geometries survive; canvas textures belong to their materials and
+   * are freed with them - M13).
+   */
+  private disposeTrackVisuals(): void {
+    if (this.trackGroup) {
+      this.renderer.remove(this.trackGroup);
+      this.trackGroup.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          if (!obj.userData.sharedGeometry) obj.geometry.dispose();
+          const mat = obj.material;
+          const mats = Array.isArray(mat) ? mat : [mat];
+          for (const m of mats) {
+            m.map?.dispose();
+            m.emissiveMap?.dispose();
+            m.dispose();
+          }
+        }
+      });
+      this.trackGroup = null;
+    }
+    if (this.sky) {
+      this.renderer.remove(this.sky.group);
+      this.sky.dispose();
+      this.sky = null;
+    }
   }
 
   /** Remove all kart visuals (rosters are rebuilt per race). */
@@ -381,12 +403,20 @@ export class RaceView {
     camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-8 * frameDt));
     camera.updateProjectionMatrix();
 
+    // M13: the sky follows the camera, and the track's animate hook runs
+    // flora sway, landmark movers and neon-board scroll/blink.
+    this.sky?.update(camera, this.clock, frameDt);
+    const animate = this.trackGroup?.userData.animate as
+      ((elapsed: number, dt: number) => void) | undefined;
+    animate?.(this.clock, frameDt);
+
     this.renderer.tickPerformance(frameDt);
     this.debug.update(karts, player, telemetry);
     this.renderer.render();
   }
 
   dispose(): void {
+    this.disposeTrackVisuals();
     for (const visual of this.visuals) visual.sparks.dispose();
     for (const mesh of [
       ...this.boxMeshes,

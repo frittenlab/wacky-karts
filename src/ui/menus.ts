@@ -4,7 +4,8 @@
  * cursor state lives here, input handling in core/Game.
  */
 
-import { CONFIG } from '../config';
+import { CONFIG, GAME_TITLE } from '../config';
+import { makeLogoCanvas } from '../render/logo';
 import type { AiDifficulty } from '../kart/AIController';
 import type { TrackDef } from '../track/TrackDef';
 import { Spline } from '../track/spline';
@@ -31,7 +32,7 @@ function formatTime(seconds: number | null): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
 }
 
-/** "TURBO KARTS - press Enter" splash. */
+/** "WACKY KARTS - press Enter" splash. */
 export class TitleScreen {
   private readonly root: HTMLElement;
 
@@ -39,10 +40,15 @@ export class TitleScreen {
     this.root = document.createElement('div');
     this.root.className = 'screen screen-title hidden';
     this.root.innerHTML = `
-      <div class="title-logo">TURBO<span>KARTS</span></div>
+      <div class="title-logo"></div>
       <div class="title-sub">an arcade kart racer</div>
       <div class="screen-hint">Press ENTER</div>
     `;
+    // M13: the title screen shows the drawn logo (render/logo.ts) - the
+    // same wordmark the gantry and billboards carry, from the single
+    // GAME_TITLE source of truth.
+    const host = this.root.querySelector<HTMLElement>('.title-logo');
+    host?.appendChild(makeLogoCanvas(960, 280));
     container.appendChild(this.root);
   }
 
@@ -70,7 +76,7 @@ export class MainMenu {
     this.root = document.createElement('div');
     this.root.className = 'screen screen-menu hidden';
     this.root.innerHTML = `
-      <div class="menu-title">TURBO KARTS</div>
+      <div class="menu-title">${GAME_TITLE.toUpperCase()}</div>
       <div class="menu-list"></div>
       <div class="screen-hint">↑↓ select &nbsp;·&nbsp; ENTER confirm</div>
     `;

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# Turbo Karts container image (PLAN.md §2, §7 M7).
+# Wacky Karts container image (PLAN.md §2, §7 M7).
 # Multi-stage: Vite build in node, then unprivileged nginx on port 8080.
 # Base tags are pinned (docs/DECISIONS.md); nginx runs as a non-root user
 # and writes only to /tmp, so the image works under OpenShift restricted-v2.
@@ -28,5 +28,11 @@ COPY --from=build /app/dist/ /usr/share/nginx/html/
 COPY deploy/nginx.conf /etc/nginx/nginx.conf
 
 EXPOSE 8080
+
+# OCI image labels (PLAN.md §5.1); the version matches the Helm chart's
+# appVersion so image and chart stay in lockstep.
+LABEL org.opencontainers.image.title="Wacky Karts" \
+      org.opencontainers.image.description="A single-player 3D browser kart racer served as static files" \
+      org.opencontainers.image.version="1.0.0"
 # The base image's default USER is 101 (non-root); OpenShift overrides the
 # UID at run time, which this config supports (see nginx.conf comments).

@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import type { Rng } from '../core/rng';
+import { Rng } from '../core/rng';
 import type { OffroadSurface, SceneryStyle } from './TrackDef';
 import type { Spline } from './spline';
 
@@ -13,6 +13,16 @@ import type { Spline } from './spline';
 
 export type SceneryKind = 'tree' | 'rock' | 'cactus' | 'pylon' | 'antenna';
 
+/**
+ * M13 flora kinds (PLAN.md §7 M13): tree variety, bushes, flowers and
+ * grass. Placed by a separate seeded pass (planFlora) that never touches
+ * the planScenery stream - the M8 props are the AI's solid world and M12
+ * outcomes are test-pinned - so flora sits entirely beyond kart reach
+ * (CONFIG.flora.surfaceGap) and carries no collision.
+ */
+export type FloraKind =
+  'leafy' | 'birch' | 'bush' | 'flower' | 'grass' | 'deadTree' | 'shrub' | 'pile';
+
 export interface SceneryPlacement {
   x: number;
   z: number;
@@ -22,6 +32,35 @@ export interface SceneryPlacement {
   /** Rotation about y (rad). */
   yaw: number;
 }
+
+/** One planned flora instance. */
+export interface FloraPlacement {
+  x: number;
+  z: number;
+  kind: FloraKind;
+  /** Uniform scale multiplier. */
+  scale: number;
+  /** Rotation about y (rad). */
+  yaw: number;
+  /** Deterministic sway phase (rad, 0..2pi); render adds it to wind time. */
+  phase: number;
+}
+
+/**
+ * Visual/check footprint of one flora kind at scale 1 (u). No physics:
+ * the planner keeps every instance's surface beyond kart reach, so these
+ * radii only size the placement gap and the M13 containment test.
+ */
+export const FLORA_FOOTPRINT: Record<FloraKind, number> = {
+  leafy: 1.3,
+  birch: 0.9,
+  bush: 0.8,
+  flower: 0.25,
+  grass: 0.3,
+  deadTree: 0.9,
+  shrub: 0.7,
+  pile: 0.9,
+};
 
 /** Y of the ground plane the props stand on (matches TrackBuilder). */
 export const SCENERY_GROUND_Y = -0.05;
@@ -235,4 +274,88 @@ export function planScenery(
     });
   }
   return out;
+}
+
+/**
+ * Plan the M13 flora wave (PLAN.md §7 M13): tree variety, bushes,
+ * flowers and grass around the track. Deterministic per seed, and
+ * deliberately physics-free: every instance's surface stays at least
+ * CONFIG.flora.surfaceGap beyond the wall line of every route, which is
+ * past a grinding kart's body reach, so nothing here joins the solid
+ * world or disturbs the AI. Lateral sampling is biased towards the road
+ * (lateralBias) so far scenery thins out.
+ */
+export function planFlora(
+  spline: Spline,
+  style: SceneryStyle,
+  rng: Rng,
+  /** Alternative-route splines the placement band must also clear. */
+  extraRoutes: readonly Spline[] = [],
+): FloraPlacement[] {
+  const counts = CONFIG.flora.counts[style] as Partial<Record<FloraKind, number>>;
+  const kinds = Object.keys(counts) as FloraKind[];
+  if (kinds.length === 0) return [];
+  const routes = [spline, ...extraRoutes];
+  const out: FloraPlacement[] = [];
+
+  for (const kind of kinds) {
+    const target = counts[kind]!;
+    const footRadius = FLORA_FOOTPRINT[kind]!;
+    let attempts = 0;
+    let placed = 0;
+    while (placed < target && attempts < target * 12) {
+      attempts++;
+      const t = rng.range(0, 1);
+      const p = spline.getPointAt(t);
+      const side = rng.chance(0.5) ? -1 : 1;
+      const scale = rng.range(CONFIG.flora.minScale, CONFIG.flora.maxScale);
+      const radius = footRadius * scale;
+      // Surface gap from the wall line: beyond kart reach by config.
+      const gap = CONFIG.flora.surfaceGap + radius;
+      const innerEdge = p.width / 2 + CONFIG.track.wallMargin + gap;
+      if (innerEdge >= CONFIG.flora.maxLateral) continue;
+      // Bias the lateral band towards the road (thins out far scenery).
+      const frac = Math.pow(rng.range(0, 1), CONFIG.flora.lateralBias);
+      const lateral = side * (innerEdge + frac * (CONFIG.flora.maxLateral - innerEdge));
+      const x = p.pos.x + p.normal.x * lateral;
+      const z = p.pos.z + p.normal.z * lateral;
+
+      // The same surface-gap rule against every route's roadway.
+      let blocked = false;
+      for (const route of routes) {
+        const n = route.nearest(x, z);
+        const need = n.width / 2 + CONFIG.track.wallMargin + gap;
+        if (Math.hypot(x - n.pos.x, z - n.pos.z) < need) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+
+      out.push({
+        x,
+        z,
+        kind,
+        scale,
+        yaw: rng.range(0, Math.PI * 2),
+        phase: rng.range(0, Math.PI * 2),
+      });
+      placed++;
+    }
+  }
+  return out;
+}
+
+/** Deterministic flora seed for a track id (shared by render + tests). */
+export function floraSeedFor(id: string): number {
+  return seedFromId(`${id}:flora`);
+}
+
+/** Plan + seed in one step, so the renderer and tests share one plan. */
+export function planFloraForTrack(
+  def: { id: string; scenery?: SceneryStyle },
+  spline: Spline,
+  extraRoutes: readonly Spline[] = [],
+): FloraPlacement[] {
+  return planFlora(spline, def.scenery ?? 'forest', new Rng(floraSeedFor(def.id)), extraRoutes);
 }

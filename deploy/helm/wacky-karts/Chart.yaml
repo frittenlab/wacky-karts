@@ -1,5 +1,5 @@
 apiVersion: v2
-name: turbo-karts
+name: wacky-karts
 description: A single-player 3D browser kart racer served as static files (nginx, non-root).
 type: application
 version: 0.1.0

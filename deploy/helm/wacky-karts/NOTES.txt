@@ -1,4 +1,4 @@
-Turbo Karts has been deployed as release {{ .Release.Name }}.
+Wacky Karts has been deployed as release {{ .Release.Name }}.
 
 {{- if .Values.route.enabled }}
 
@@ -6,7 +6,7 @@ OpenShift Route (edge TLS):
   {{- if .Values.route.host }}
   https://{{ .Values.route.host }}/
   {{- else }}
-  oc get route {{ include "turbo-karts.fullname" . }} -n {{ .Release.Namespace }} \
+  oc get route {{ include "wacky-karts.fullname" . }} -n {{ .Release.Namespace }} \
     -o jsonpath='https://{.status.ingress[0].host}/'
   {{- end }}
 
@@ -20,6 +20,6 @@ Ingress host: {{ .Values.ingress.host }} (class {{ .Values.ingress.className }})
 
 Port-forward locally:
 
-  kubectl port-forward svc/{{ include "turbo-karts.fullname" . }} 8080:{{ .Values.service.port }} -n {{ .Release.Namespace }}
+  kubectl port-forward svc/{{ include "wacky-karts.fullname" . }} 8080:{{ .Values.service.port }} -n {{ .Release.Namespace }}
 
 Then open http://localhost:8080/ in a desktop browser (min 1280x720).

@@ -1,4 +1,4 @@
-# Turbo Karts
+# Wacky Karts
 
 A single-player 3D kart racing game for the browser, in the spirit of the
 classics but 100% original: no licensed names, characters or assets. Everything
@@ -75,7 +75,7 @@ position-weighted: trailing karts get the stronger items.
 The game has no image assets (everything is procedural), so the key views
 described in text:
 
-- **Title screen** — a fat italic "TURBO KARTS" logo in golden yellow with
+- **Title screen** — a fat italic "WACKY KARTS" logo in golden yellow with
   a dark drop shadow over a dusk-blue backdrop; "Press Enter" pulses below.
 - **Meadow Loop** — a wide grey asphalt ribbon with red/white curbs and
   timber-coloured walls rolling over green hills under a light blue sky;
@@ -121,7 +121,7 @@ UID, read-only root filesystem).
 ### Build and run the image locally
 
 ```sh
-make image        # nerdctl build -f deploy/Dockerfile -t turbo-karts:dev .
+make image        # nerdctl build -f deploy/Dockerfile -t wacky-karts:dev .
 make image-test   # serves it, checks /healthz and / (also with
                   # --user 1000680000:0 --read-only --tmpfs /tmp)
 ```
@@ -133,21 +133,21 @@ container's own network namespace via `nerdctl exec` + busybox `wget`.
 Equivalently with podman/docker on Linux:
 
 ```sh
-podman build -f deploy/Dockerfile -t turbo-karts:dev .
-podman run -p 8080:8080 turbo-karts:dev
+podman build -f deploy/Dockerfile -t wacky-karts:dev .
+podman run -p 8080:8080 wacky-karts:dev
 curl http://localhost:8080/healthz   # -> ok
 ```
 
 ### Helm chart
 
-`deploy/helm/turbo-karts/` deploys a Deployment (probes on `/healthz`,
+`deploy/helm/wacky-karts/` deploys a Deployment (probes on `/healthz`,
 `/tmp` on an emptyDir), a ClusterIP Service, an optional Ingress
 (`ingress.enabled=true`), an optional OpenShift Route
 (`route.enabled=true`) and an optional HPA (`autoscaling.enabled=true`).
 
 ```sh
-helm lint deploy/helm/turbo-karts
-helm template turbo-karts deploy/helm/turbo-karts | less
+helm lint deploy/helm/wacky-karts
+helm template wacky-karts deploy/helm/wacky-karts | less
 make validate     # helm template + kubeconform -strict (all variants)
 ```
 
@@ -155,11 +155,11 @@ Example install (no cluster access happens from this repo - validate
 offline only):
 
 ```sh
-helm upgrade --install turbo-karts deploy/helm/turbo-karts \
-  --set image.repository=quay.io/<you>/turbo-karts \
+helm upgrade --install wacky-karts deploy/helm/wacky-karts \
+  --set image.repository=quay.io/<you>/wacky-karts \
   --set route.enabled=true \
-  -n turbo-karts --create-namespace
-kubectl port-forward svc/turbo-karts 8080:8080 -n turbo-karts
+  -n wacky-karts --create-namespace
+kubectl port-forward svc/wacky-karts 8080:8080 -n wacky-karts
 ```
 
 The OpenShift Route is validated offline against a small local schema

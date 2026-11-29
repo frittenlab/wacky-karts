@@ -3,6 +3,12 @@
  * nothing else in src/ may contain magic numbers (see PLAN.md §8).
  */
 
+/**
+ * The game's display name (M13): the single source of truth for the UI,
+ * the browser tab title, and every banner and billboard.
+ */
+export const GAME_TITLE = 'Wacky Karts';
+
 /** Difficulty preset shape (§4.6, M12); one per menu difficulty. */
 export interface AiDifficultyPreset {
   /** AI max-speed multiplier (M12: 0.88 / 0.97 / 1.06). */
@@ -780,6 +786,13 @@ export const CONFIG = {
     followLightDistance: 55,
     followLightIntensity: 260,
     followLightDecay: 1.6,
+    /**
+     * World-space offset of the shadow-casting directional light from its
+     * target (M13): the single source of truth for where light comes
+     * from. The visible sun/moon disc in render/sky.ts is placed along
+     * this exact direction so shadows always match the sky.
+     */
+    sunOffset: { x: 40, y: 80, z: 25 },
   },
 
   /** Adaptive resolution + FPS readout (PLAN.md §7 M8 performance pass). */
@@ -826,6 +839,283 @@ export const CONFIG = {
       rock: 0x8d8d93,
       cactus: 0x3f8f4a,
     },
+  },
+
+  /**
+   * M13 flora (PLAN.md §7 M13): the second scenery wave - tree variety,
+   * bushes, flowers and grass. Planned by a separate seeded pass
+   * (track/scenery.ts planFlora) that never touches the M8 planScenery
+   * stream: M12 race outcomes are pinned by tests, and the M8 props are
+   * the AI's solid world, so flora sits entirely beyond kart reach and
+   * carries no collision.
+   */
+  flora: {
+    /**
+     * Surface gap between any flora instance and the wall line (u):
+     * beyond a grinding kart's body reach (collision radius 1.2), so
+     * flora never needs collision and never enters the AI's world. The
+     * planner measures from each instance's own footprint radius.
+     */
+    surfaceGap: 1.6,
+    /** Maximum lateral distance from the road centre-line (u). */
+    maxLateral: 40,
+    /**
+     * Lateral distribution exponent (>1 biases towards the road, so far
+     * scenery thins out per the M13 performance note).
+     */
+    lateralBias: 1.7,
+    /** Scale range of a flora instance (uniform, per instance). */
+    minScale: 0.7,
+    maxScale: 1.4,
+    /** Target instances per flora kind, per scenery style. */
+    counts: {
+      forest: { leafy: 22, birch: 14, bush: 26, flower: 80, grass: 200 },
+      desert: { deadTree: 10, shrub: 34, pile: 12 },
+      neon: {},
+    },
+    /** Per-kind base colours; render varies them per instance. */
+    colors: {
+      leafy: 0x4f9e3f,
+      birch: 0x8fbf5a,
+      bush: 0x3c7a34,
+      flower: 0xf2d44d,
+      grass: 0x6fae4e,
+      deadTree: 0x7a6248,
+      shrub: 0x9a8a52,
+      pile: 0x8a6a3c,
+    },
+    /** Flower petal tints cycled per instance. */
+    flowerColors: [0xf2d44d, 0xe86a92, 0xe0704a, 0xb98ce0, 0xf0f0f0],
+    /**
+     * Wind sway (foliage): amplitude in radians of the lean around the
+     * base and cycles per second, per kind. Kinds absent from the table
+     * do not sway.
+     */
+    sway: {
+      leafy: { amplitudeRad: 0.045, hz: 0.5 },
+      birch: { amplitudeRad: 0.06, hz: 0.62 },
+      bush: { amplitudeRad: 0.05, hz: 0.8 },
+      flower: { amplitudeRad: 0.09, hz: 1.1 },
+      grass: { amplitudeRad: 0.12, hz: 1.3 },
+      deadTree: { amplitudeRad: 0.02, hz: 0.4 },
+    },
+  },
+
+  /**
+   * M13 landmarks (PLAN.md §7 M13): per-track set pieces - the meadow
+   * farm and grandstand, the desert water tower, mine and rock arches,
+   * the neon floating platforms. Planned pure in track/landmarks.ts;
+   * large pieces register solid circles (unreachable from the road, so
+   * they never disturb the AI or M12 outcomes).
+   */
+  landmarks: {
+    /** Grandstand: tiers, rows per tier, seats per row, sizing (u). */
+    grandstand: {
+      tiers: 3,
+      rowsPerTier: 2,
+      seatsPerRow: 22,
+      rowRise: 0.55,
+      rowDepth: 1.1,
+      /** Solid footprint radius of the whole stand (u). */
+      radius: 14,
+      /** Crowd figure height (u); bodies are instanced and wave. */
+      crowdHeight: 0.95,
+      crowdColors: [0xe05050, 0x50b0e0, 0xe0c050, 0x70c070, 0xd080d0, 0xf0f0f0],
+    },
+    /** Farm cluster (meadow): barn, windmill and pond sizing (u). */
+    farm: {
+      barnWidth: 7,
+      barnDepth: 5,
+      barnHeight: 4.2,
+      windmillHeight: 9,
+      windmillBladeLength: 3.4,
+      /** Blade revolutions per second. */
+      windmillSpinHz: 0.45,
+      pondRadius: 5.5,
+      /** Solid footprint radii (u). */
+      barnRadius: 4.5,
+      windmillRadius: 1.2,
+    },
+    /** Water tower (desert), sizing in u. */
+    waterTower: {
+      legHeight: 7,
+      tankRadius: 2.4,
+      tankHeight: 3.2,
+      radius: 2.6,
+    },
+    /** Mine entrance (desert): frame and rail sizing in u. */
+    mine: {
+      width: 4.5,
+      height: 3.4,
+      depth: 5,
+      railLength: 9,
+      radius: 2.8,
+    },
+    /** Rock arches (desert): count, span and thickness (u). */
+    arch: {
+      count: 3,
+      span: 12,
+      thickness: 2.2,
+    },
+    /** Floating platforms (neon): count and sizing (u). */
+    platform: {
+      count: 6,
+      size: 9,
+      thickness: 1.2,
+      /** Bob amplitude (u) and cycles per second. */
+      bobAmplitude: 0.8,
+      bobHz: 0.22,
+    },
+    /**
+     * Lateral distance from the centre-line where landmark clusters
+     * stand (u): far beyond the boundary, facing the road.
+     */
+    lateral: 24,
+  },
+
+  /**
+   * M13 trackside banners (PLAN.md §7 M13): the game's own logo and
+   * slogans plus fictional in-world sponsors, as canvas textures built
+   * from this list (no real brands, §1 rule 1). Placed pure in
+   * track/banners.ts; always beyond kart reach or above it, so no
+   * banner carries collision.
+   */
+  banners: {
+    /** Banner texts; the logo entry renders the WACKY KARTS logo. */
+    texts: [
+      { kind: 'logo', text: 'WACKY KARTS' },
+      { kind: 'slogan', text: 'Drift it like you mean it!' },
+      { kind: 'slogan', text: 'Grab the Nitro!' },
+      { kind: 'sponsor', text: 'Nitro Can Energy' },
+      { kind: 'sponsor', text: "Pepper's Pit Stop" },
+      { kind: 'sponsor', text: "Rusty's Repairs" },
+      { kind: 'sponsor', text: "Zed's Galactic Tyres" },
+      { kind: 'sponsor', text: 'Volt Batteries' },
+      { kind: 'sponsor', text: "Mika's Ice Cream" },
+    ],
+    /** Roadside banner boards per track, on the main straights. */
+    roadsideCount: 10,
+    /** Board size (u) and stand legs. */
+    boardWidthU: 7,
+    boardHeightU: 2.4,
+    /** Board centre distance beyond the wall line (u; past kart reach). */
+    standoffU: 3,
+    /** Board centre height above the local road surface (u). */
+    boardCenterHeightU: 2.2,
+    /**
+     * Height above the road for wall/bridge-mounted boards (u): above
+     * the 2.5 u reach ceiling the hazard/graze probes use, so elevated
+     * boards need no collision by the same standard as the gantry.
+     */
+    elevatedHeightU: 3.4,
+    /** Meadow fence: post spacing (u) and height (u). */
+    fencePostSpacingU: 2.4,
+    fenceHeightU: 1.1,
+    /** Fence line distance beyond the wall line (u; past kart reach). */
+    fenceStandoffU: 1.7,
+    /** Maximum fence posts per track (straights only, capped for draw budget). */
+    fenceMaxPosts: 240,
+    /** Neon billboard panels on the skyline (count) and their size (u). */
+    skylineBillboardCount: 5,
+    skylineBillboardWidthU: 26,
+    skylineBillboardHeightU: 12,
+    /** Scrolling speed of animated neon textures (texture units/sec). */
+    neonScrollSpeed: 0.07,
+    /** Blink rate of neon borders (Hz). */
+    neonBlinkHz: 1.6,
+    /** Per-style board base colours (wood / faded rock / neon panel). */
+    colors: {
+      wood: 0x9a6a38,
+      woodText: 0xf5ecd8,
+      rock: 0xb08050,
+      rockText: 0x3a2c1e,
+      neonPanel: 0x0b0d18,
+    },
+  },
+
+  /**
+   * M13 sky (PLAN.md §7 M13): gradient dome, sun/moon and stars,
+   * drifting clouds, distant layers and the neon city's moving lights.
+   * Built by render/sky.ts; everything is camera-dome or far-world
+   * decoration with no gameplay presence.
+   */
+  sky: {
+    /** Dome radius (u); must stay inside the camera far plane (600). */
+    domeRadiusU: 520,
+    /** Sun/moon disc and halo radii (u, at dome distance). */
+    sunDiscRadiusU: 24,
+    sunHaloRadiusU: 58,
+    moonDiscRadiusU: 17,
+    /** Star points on the upper hemisphere. */
+    starCount: 380,
+    /** Zenith colour of the gradient per scenery style; the horizon always matches the theme fog colour for a seamless blend. */
+    zenithColors: {
+      forest: 0x3f7fce,
+      desert: 0xc98d52,
+      neon: 0x02030a,
+    },
+    /** Gradient steepness (shader exponent). */
+    gradientExponent: 0.9,
+    /** Cloud clusters per style and their drift (full turns per second around the world y axis; negative = clockwise). */
+    cloudsPerStyle: { forest: 10, desert: 6, neon: 8 },
+    cloudDriftTurnsPerSec: 0.0035,
+    /** Cloud cluster sizing: blob count and radius range (u). */
+    cloudBlobCount: 4,
+    cloudRadiusMinU: 7,
+    cloudRadiusMaxU: 16,
+    /** Cloud band: height range and distance from the world origin (u). */
+    cloudHeightMinU: 95,
+    cloudHeightMaxU: 165,
+    cloudDistanceU: 260,
+    /** Distant layers: instance counts, ring radius range and size ranges (u). */
+    hillCount: 26,
+    hillRadiusMinU: 370,
+    hillRadiusMaxU: 440,
+    hillHeightMinU: 35,
+    hillHeightMaxU: 95,
+    hillWidthMinU: 60,
+    hillWidthMaxU: 150,
+    mesaCount: 20,
+    mesaRadiusMinU: 310,
+    mesaRadiusMaxU: 380,
+    mesaHeightMinU: 22,
+    mesaHeightMaxU: 60,
+    mesaWidthMinU: 30,
+    mesaWidthMaxU: 80,
+    skylineCount: 46,
+    skylineRadiusMinU: 250,
+    skylineRadiusMaxU: 310,
+    skylineHeightMinU: 30,
+    skylineHeightMaxU: 140,
+    skylineWidthMinU: 14,
+    skylineWidthMaxU: 34,
+    /** Window grid on skyline towers (cells across x up). */
+    skylineWindowCols: 6,
+    skylineWindowRows: 18,
+    /** Fraction of windows lit. */
+    skylineLitFraction: 0.55,
+    /** Searchlight beams sweeping the neon sky. */
+    searchlightCount: 3,
+    searchlightLengthU: 110,
+    searchlightBaseRadiusU: 1.2,
+    searchlightTipRadiusU: 9,
+    /** Sweep: half-angle (rad), tilt from vertical (rad), cycles per second. */
+    searchlightSweepRad: 0.7,
+    searchlightTiltRad: 0.45,
+    searchlightSweepHz: 0.09,
+    /** Flying cars: count, height band and orbit speeds (u, u/sec). */
+    flyingCarCount: 6,
+    flyingCarHeightMinU: 55,
+    flyingCarHeightMaxU: 115,
+    flyingCarRadiusU: 210,
+    flyingCarSpeedU: 26,
+    /** Desert birds circling overhead: count, radius and height (u). */
+    birdCount: 5,
+    birdCircleRadiusU: 34,
+    birdCircleHeightU: 26,
+    /** Circling speed (turns per second) and wing-flap rate (Hz). */
+    birdTurnsPerSec: 0.08,
+    birdFlapHz: 2.2,
   },
 
   /** F4 debug overlay (PLAN.md §7 M9). Look data: render/ only. */

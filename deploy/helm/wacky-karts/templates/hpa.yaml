@@ -2,14 +2,14 @@
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: {{ include "turbo-karts.fullname" . }}
+  name: {{ include "wacky-karts.fullname" . }}
   labels:
-    {{- include "turbo-karts.labels" . | nindent 4 }}
+    {{- include "wacky-karts.labels" . | nindent 4 }}
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
-    name: {{ include "turbo-karts.fullname" . }}
+    name: {{ include "wacky-karts.fullname" . }}
   minReplicas: {{ .Values.autoscaling.minReplicas }}
   maxReplicas: {{ .Values.autoscaling.maxReplicas }}
   metrics:

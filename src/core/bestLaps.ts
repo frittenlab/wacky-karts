@@ -4,10 +4,25 @@
  * game - records simply do not persist.
  */
 
-const STORAGE_KEY = 'turbo-karts:best-laps';
+import { migrateStorageKey } from './storageMigrate';
+
+const STORAGE_KEY = 'wacky-karts:best-laps';
+const KEY_SUFFIX = ':best-laps';
+
+/** Runs the M13 rename migration once per page load. */
+let legacyMigrated = false;
+
+function migrateLegacyKey(): void {
+  if (legacyMigrated) return;
+  legacyMigrated = true;
+  if (typeof window !== 'undefined') {
+    migrateStorageKey(STORAGE_KEY, KEY_SUFFIX, window.localStorage);
+  }
+}
 
 /** Best lap time in seconds per track id; empty when storage is unusable. */
 export function loadBestLaps(): Record<string, number> {
+  migrateLegacyKey();
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
@@ -30,6 +45,7 @@ export function loadBestLaps(): Record<string, number> {
  * (or the first one ever recorded).
  */
 export function saveBestLap(trackId: string, lapSec: number): boolean {
+  migrateLegacyKey();
   if (!Number.isFinite(lapSec) || lapSec <= 0) return false;
   try {
     const all = loadBestLaps();

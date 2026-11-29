@@ -2,6 +2,66 @@
 
 Format: one line of context, one line of decision.
 
+## M13 - Scenery, sky, trackside banners and the rename to "Wacky Karts"
+
+- **Context:** M12 race outcomes are pinned by median-of-5 assertions at
+  range boundaries; any change to `planScenery` or the AI's avoid set
+  could shift them.
+  **Decision:** `planScenery` stays byte-identical. All M13 props go
+  through separate seeded planners (`planFlora`, `planLandmarks`,
+  `planBanners`) whose placements sit beyond kart reach (wall line +
+  body radius) or above the 2.5 u probe reach ceiling, so nothing joins
+  the AI's avoid-circle set. Landmark solids join the solid world with
+  `avoid: false` - unreachable, hence zero simulation effect.
+
+- **Context:** Saved settings and best laps must survive the storage-key
+  rename, but the repo must not contain the pre-rename name as a literal
+  anywhere (the M13 test scans for it).
+  **Decision:** `src/core/storageMigrate.ts` scans localStorage for keys
+  ending in the same suffix (`:audio-settings` / `:best-laps`) that are
+  not the new key, copies the first legacy value once and removes the
+  old key. Same-origin storage only holds this game's keys, so the
+  suffix identifies legacy entries unambiguously.
+
+- **Context:** The Helm chart rename (`deploy/helm/turbo-karts` ->
+  `deploy/helm/wacky-karts`) changes release/resource names.
+  **Decision:** Treated as a breaking change for existing installs:
+  `helm upgrade` needs the new chart path and release naming
+  (`--install` or an explicit uninstall first); NOTES.txt says so.
+  Player-visible state (storage keys) migrates rather than orphans -
+  see `storageMigrate.ts` above.
+
+- **Context:** The plan demands the visible sun disc sit where the
+  directional light comes from (within 2 degrees), but the light
+  direction lived inside `Renderer.updateShadowTarget`.
+  **Decision:** `CONFIG.renderer.sunOffset` is the single source of
+  truth; `Renderer` uses it for the shadow light and exports
+  `sunLightDirection()`; `render/sky.ts` exports a pure
+  `sunDiscDirection()` (no THREE/DOM) so the node-side M13 test can pin
+  the sun-vs-light angle.
+
+- **Context:** Banner boards need one containment criterion shared by
+  the planner and the tests, covering roadside stands (beyond reach
+  horizontally) and bridge/wall/holo boards (above the 2.5 u reach
+  ceiling).
+  **Decision:** `bannerClearsRoutes` in `track/banners.ts` is that
+  criterion, exported and reused by the M13 test. `BannerPlacement.y`
+  is the board _bottom_; containment treats `[y, y+heightU]` as the
+  vertical extent and render centres the mesh at `y + heightU/2`.
+
+- **Context:** The sky dome and the neon skyline sit beyond `fogFar`
+  (320-460 u per track); fog would swallow them.
+  **Decision:** The dome is a fog-free ShaderMaterial (radius 520 <
+  camera far 600) that follows the camera; clouds and distant layers
+  are world-anchored around the origin; skyline boards and towers use
+  `fog: false` with emissive materials. Flora, hills and mesas keep
+  normal fog.
+
+- **Context:** The M13 rename test walks the repo with `node:fs` to
+  assert no old-name string remains outside `docs/` and `PLAN.md`.
+  **Decision:** `@types/node` added as a devDependency (the only
+  node-side import in the test suite; vitest runs in node anyway).
+
 ## M12 - A faster game, difficulty levels and aggressive AI
 
 - **Context:** The plan pins only the AI speed multipliers (0.88 / 0.97 /

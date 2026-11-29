@@ -8,7 +8,10 @@ import { barrierKindFor, planBarriers } from '../track/barriers';
 import { planGantry } from '../track/gantry';
 import { propGroundY } from '../track/scenery';
 import { planPillars } from '../track/solids';
-import { buildSceneryForTrack } from './scenery';
+import { buildBanners } from './banners';
+import { buildLandmarks } from './landmarks';
+import { makeLogoTexture } from './logo';
+import { buildFloraForTrack, buildSceneryForTrack } from './scenery';
 
 /**
  * Builds all track meshes from a TrackDef + Spline (PLAN.md §4.4): road
@@ -585,12 +588,26 @@ function buildGantry(
   bar.castShadow = true;
   group.add(bar);
 
-  // Banner cloth hanging from the crossbar centre (well above kart height).
-  const b = g.bannerSizeU;
-  const banner = new THREE.Mesh(new THREE.BoxGeometry(plan.span * 0.55, b * 0.5, 0.12), barMat);
-  banner.position.set(plan.x, topY - t / 2 - b * 0.25, plan.z);
-  banner.rotation.y = plan.heading;
-  group.add(banner);
+  // Logo board hanging from the crossbar centre (M13): the WACKY KARTS
+  // wordmark as a canvas texture, on both z faces so it reads correctly
+  // from either side. Sized to keep its bottom above the 2.5 u reach
+  // ceiling the hazard/graze probes use, like the old cloth.
+  const boardH = Math.min(1.7, g.bannerSizeU * 0.8);
+  const boardW = Math.min(plan.span * 0.55, boardH * 3.2);
+  const logoTexture = makeLogoTexture();
+  const boardMat = new THREE.MeshBasicMaterial({ map: logoTexture });
+  const boardBody = new THREE.MeshStandardMaterial({ color: theme.wallColor, roughness: 0.8 });
+  const board = new THREE.Mesh(new THREE.BoxGeometry(boardW, boardH, 0.12), [
+    boardBody,
+    boardBody,
+    boardBody,
+    boardBody,
+    boardMat,
+    boardMat,
+  ]);
+  board.position.set(plan.x, topY - t / 2 - boardH / 2, plan.z);
+  board.rotation.y = plan.heading;
+  group.add(board);
 
   return group;
 }
@@ -887,6 +904,30 @@ export function buildTrack(def: TrackDef, spline: Spline): THREE.Group {
   // Roadside scenery (M8): planned off-road, instanced per prop kind. Props
   // stand on the terrain plane (ground tracks) or the world floor.
   group.add(buildSceneryForTrack(def, spline, groundY, routes.slice(1)));
+
+  // M13 flora: tree variety, bushes, flowers and grass beyond kart reach
+  // (separate seeded stream; no collision, no AI presence). Sways in the
+  // wind via the per-frame animate hook below.
+  const flora = buildFloraForTrack(def, spline, groundY, routes.slice(1));
+  group.add(flora.group);
+
+  // M13 landmarks: farm + grandstand + fences (meadow), water tower +
+  // mine + arches (desert), floating platforms (neon). Collision circles
+  // come from the same plan via track/solids.ts.
+  const landmarks = buildLandmarks(def, spline, theme, routes.slice(1));
+  group.add(landmarks.group);
+
+  // M13 trackside banners: logo, slogans and fictional sponsors.
+  const banners = buildBanners(def, spline, theme, routes.slice(1));
+  group.add(banners.group);
+
+  // Per-frame animation hook (M13): flora sway, landmark movers, neon
+  // board scroll/blink. raceView calls this each rendered frame.
+  group.userData.animate = (elapsed: number, dt: number): void => {
+    flora.update(elapsed);
+    landmarks.update(elapsed, dt);
+    banners.update(elapsed, dt);
+  };
 
   return group;
 }

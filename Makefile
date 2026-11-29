@@ -1,4 +1,4 @@
-# Turbo Karts - build and quality gates (PLAN.md §5.4, §6)
+# Wacky Karts - build and quality gates (PLAN.md §5.4, §6)
 #
 # node@22 from Homebrew is keg-only; pick it up automatically when present.
 NODE_BIN := $(if $(wildcard /opt/homebrew/opt/node@22/bin),/opt/homebrew/opt/node@22/bin:)
@@ -25,7 +25,7 @@ build:
 	npm run build
 
 image:
-	nerdctl build -f deploy/Dockerfile -t turbo-karts:dev .
+	nerdctl build -f deploy/Dockerfile -t wacky-karts:dev .
 
 # M7 done-when (PLAN.md §7): the image serves the game on 8080 and
 # /healthz returns 200 - both in a plain run and under the OpenShift
@@ -36,38 +36,38 @@ image:
 # so the check falls back to querying the container's own network
 # namespace via busybox wget (the runtime image is alpine-based).
 CURL = curl -fsS --retry 5 --retry-delay 1 --retry-connrefused
-WGET = nerdctl exec turbo-karts-smoke wget -qO-
+WGET = nerdctl exec wacky-karts-smoke wget -qO-
 
 image-test:
-	-nerdctl rm -f turbo-karts-smoke >/dev/null 2>&1 || true
-	nerdctl run -d --name turbo-karts-smoke -p 8080:8080 turbo-karts:dev
+	-nerdctl rm -f wacky-karts-smoke >/dev/null 2>&1 || true
+	nerdctl run -d --name wacky-karts-smoke -p 8080:8080 wacky-karts:dev
 	$(CURL) http://localhost:8080/healthz || $(WGET) http://127.0.0.1:8080/healthz
 	@echo
 	$(CURL) http://localhost:8080/ | grep -o '<title>[^<]*</title>' \
 		|| $(WGET) http://127.0.0.1:8080/ | grep -o '<title>[^<]*</title>'
-	nerdctl rm -f turbo-karts-smoke
-	nerdctl run -d --name turbo-karts-smoke -p 8080:8080 \
-		--user 1000680000:0 --read-only --tmpfs /tmp turbo-karts:dev
+	nerdctl rm -f wacky-karts-smoke
+	nerdctl run -d --name wacky-karts-smoke -p 8080:8080 \
+		--user 1000680000:0 --read-only --tmpfs /tmp wacky-karts:dev
 	$(CURL) http://localhost:8080/healthz || $(WGET) http://127.0.0.1:8080/healthz
 	@echo
 	$(CURL) -o /dev/null -w 'GET / (restricted-v2 sim) -> %{http_code}\n' http://localhost:8080/ \
 		|| $(WGET) http://127.0.0.1:8080/ >/dev/null
-	nerdctl rm -f turbo-karts-smoke
+	nerdctl rm -f wacky-karts-smoke
 
 hadolint:
 	hadolint deploy/Dockerfile
 
 helm-lint:
-	helm lint deploy/helm/turbo-karts
-	helm lint deploy/helm/turbo-karts \
+	helm lint deploy/helm/wacky-karts
+	helm lint deploy/helm/wacky-karts \
 		--set ingress.enabled=true --set autoscaling.enabled=true
-	helm lint deploy/helm/turbo-karts --set route.enabled=true
+	helm lint deploy/helm/wacky-karts --set route.enabled=true
 
 validate:
-	helm template turbo-karts deploy/helm/turbo-karts | $(KUBECONFORM)
-	helm template turbo-karts deploy/helm/turbo-karts \
+	helm template wacky-karts deploy/helm/wacky-karts | $(KUBECONFORM)
+	helm template wacky-karts deploy/helm/wacky-karts \
 		--set ingress.enabled=true --set autoscaling.enabled=true | $(KUBECONFORM)
-	helm template turbo-karts deploy/helm/turbo-karts \
+	helm template wacky-karts deploy/helm/wacky-karts \
 		--set route.enabled=true | $(KUBECONFORM)
 
 check: lint typecheck test build hadolint helm-lint validate

@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "route.openshift.io/Route_v1.json",
   "title": "OpenShift Route (minimal local schema)",
-  "description": "Covers exactly the fields the turbo-karts chart emits, so `kubeconform -strict` can validate Route manifests offline. The upstream OpenShift Route CRD is not published in any public kubeconform schema catalog.",
+  "description": "Covers exactly the fields the wacky-karts chart emits, so `kubeconform -strict` can validate Route manifests offline. The upstream OpenShift Route CRD is not published in any public kubeconform schema catalog.",
   "type": "object",
   "properties": {
     "apiVersion": {

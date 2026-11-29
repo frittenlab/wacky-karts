@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import { Rng } from '../core/rng';
 import { Spline, type SplineSample } from './spline';
+import { landmarkSolids, planLandmarksForTrack } from './landmarks';
 import { PROP_FOOTPRINT, planScenery, propGroundY, seedFromId } from './scenery';
 import type { TrackDef } from './TrackDef';
 import { trackZones, type TrackZones } from './TrackQuery';
@@ -282,6 +283,23 @@ export function planSolids(def: TrackDef, spline: Spline): SolidShape[] {
       radius: foot.radius * p.scale,
     };
     solids.push({ ...shape, avoid: reachableFromRoad(routes, shape) });
+  }
+
+  // M13 landmarks (barn, windmill, grandstand, water tower, mine, arch
+  // feet): the same seeded plan the renderer uses. They all stand far
+  // beyond kart reach, so they join the solid world with avoid: false -
+  // present for honesty (a falling kart can never pass through them),
+  // invisible to the AI, and inert for the test-pinned M12 outcomes.
+  for (const s of landmarkSolids(planLandmarksForTrack(def, spline, branches))) {
+    solids.push({
+      kind: 'circle',
+      x: s.x,
+      z: s.z,
+      y: s.y,
+      height: s.height,
+      radius: s.radius,
+      avoid: false,
+    });
   }
 
   return solids;

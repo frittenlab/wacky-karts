@@ -1,9 +1,9 @@
 {
-  "name": "turbo-karts",
+  "name": "wacky-karts",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Turbo Karts - a single-player 3D browser kart racer",
+  "description": "Wacky Karts - a single-player 3D browser kart racer",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -21,6 +21,7 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.65.1",
+    "@types/node": "^26.6.11",
     "@types/three": "0.187.0",
     "eslint": "10.15.0",
     "eslint-config-prettier": "10.1.8",

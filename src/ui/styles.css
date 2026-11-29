@@ -1,4 +1,4 @@
-/* Turbo Karts UI styles. Full menu/HUD styling lands in M6; this is the M1
+/* Wacky Karts UI styles. Full menu/HUD styling lands in M6; this is the M1
    bootstrap so the canvas fills the viewport. */
 
 * {
@@ -397,22 +397,13 @@ canvas {
 }
 
 .title-logo {
-  font-size: 96px;
-  font-weight: 900;
-  font-style: italic;
-  letter-spacing: 0.04em;
-  color: #ffd84d;
-  text-shadow:
-    0 5px 0 #7a5a00,
-    0 10px 30px rgba(0, 0, 0, 0.7);
+  width: min(720px, 86vw);
 }
 
-.title-logo span {
-  color: #4dd8ff;
-  text-shadow:
-    0 5px 0 #0b4a63,
-    0 10px 30px rgba(0, 0, 0, 0.7);
-  margin-left: 18px;
+.title-logo canvas {
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 10px 30px rgba(0, 0, 0, 0.7));
 }
 
 .title-sub {

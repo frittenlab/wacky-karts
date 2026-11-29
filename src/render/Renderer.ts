@@ -118,9 +118,20 @@ export class Renderer {
 
   /** Keep the shadow box centered on the player. */
   updateShadowTarget(x: number, z: number): void {
-    this.sun.position.set(x + 40, 80, z + 25);
+    const o = CONFIG.renderer.sunOffset;
+    this.sun.position.set(x + o.x, o.y, z + o.z);
     this.sun.target.position.set(x, 0, z);
     this.sun.target.updateMatrixWorld();
+  }
+
+  /**
+   * Direction the sun light shines from, as a unit vector (M13). The
+   * visible sun/moon disc in render/sky.ts is placed along this exact
+   * direction so the sky always matches the shadows.
+   */
+  sunLightDirection(): THREE.Vector3 {
+    const o = CONFIG.renderer.sunOffset;
+    return new THREE.Vector3(o.x, o.y, o.z).normalize();
   }
 
   /** Smoothed frames per second over the monitor window (M8). */

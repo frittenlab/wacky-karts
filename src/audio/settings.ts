@@ -9,8 +9,21 @@
  */
 
 import { CONFIG } from '../config';
+import { migrateStorageKey } from '../core/storageMigrate';
 
-const STORAGE_KEY = 'turbo-karts:audio-settings';
+const STORAGE_KEY = 'wacky-karts:audio-settings';
+const KEY_SUFFIX = ':audio-settings';
+
+/** Runs the M13 rename migration once per page load. */
+let legacyMigrated = false;
+
+function migrateLegacyKey(): void {
+  if (legacyMigrated) return;
+  legacyMigrated = true;
+  if (typeof window !== 'undefined') {
+    migrateStorageKey(STORAGE_KEY, KEY_SUFFIX, window.localStorage);
+  }
+}
 
 export interface AudioSettings {
   /** Master volume 0..1 (0 = silent). */
@@ -62,6 +75,7 @@ export function parseAudioSettings(raw: unknown): AudioSettings {
 }
 
 export function loadAudioSettings(storage: SettingsStorage = window.localStorage): AudioSettings {
+  migrateLegacyKey();
   try {
     return parseAudioSettings(JSON.parse(storage.getItem(STORAGE_KEY) ?? 'null'));
   } catch {

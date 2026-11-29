@@ -89,7 +89,7 @@ describe('save + load round-trip', () => {
 
   it('returns defaults on corrupt JSON', () => {
     const storage = new MemoryStorage();
-    storage.map.set('turbo-karts:audio-settings', '{not json');
+    storage.map.set('wacky-karts:audio-settings', '{not json');
     expect(loadAudioSettings(storage)).toEqual(defaultAudioSettings());
   });
 

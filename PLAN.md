@@ -58,7 +58,7 @@ or OpenShift with a Helm chart.
 ## 3. Repository layout
 
 ```text
-turbo-karts/
+wacky-karts/
 ├── PLAN.md
 ├── README.md
 ├── docs/DECISIONS.md
@@ -118,7 +118,7 @@ turbo-karts/
 ├── deploy/
 │   ├── Dockerfile
 │   ├── nginx.conf
-│   └── helm/turbo-karts/
+│   └── helm/wacky-karts/
 │       ├── Chart.yaml
 │       ├── values.yaml
 │       └── templates/
@@ -278,7 +278,7 @@ Big position display ("3rd"), lap counter "Lap 2/3", race timer, item slot, mini
 - Security headers: `X-Content-Type-Options`, `Referrer-Policy`, and a strict `Content-Security-Policy` (`default-src 'self'`; allow `blob:` and `data:` where Three.js and canvas textures need them)
 - Temp/pid paths under `/tmp` so `readOnlyRootFilesystem` works
 
-### 5.3 Helm chart (`deploy/helm/turbo-karts`)
+### 5.3 Helm chart (`deploy/helm/wacky-karts`)
 
 - `values.yaml` keys: `image.repository/tag/pullPolicy`, `replicaCount: 2`, `resources` (requests 50m/64Mi, limits 200m/128Mi), `service.port: 8080`, `ingress.enabled/className/hosts/tls`, `route.enabled: false` (OpenShift Route with edge TLS), `autoscaling.enabled: false`, `podDisruptionBudget.enabled: false`, `nodeSelector`, `tolerations`, `affinity`
 - Pod security, compliant with the `restricted` Pod Security Standard:
@@ -295,8 +295,8 @@ Big position display ("3rd"), lap counter "Lap 2/3", race timer, item slot, mini
 make lint        # eslint + prettier --check + tsc --noEmit
 make test        # vitest run
 make build       # vite build
-make image       # podman/docker build -f deploy/Dockerfile -t turbo-karts:dev .
-make helm-lint   # helm lint deploy/helm/turbo-karts
+make image       # podman/docker build -f deploy/Dockerfile -t wacky-karts:dev .
+make helm-lint   # helm lint deploy/helm/wacky-karts
 make validate    # helm template … | kubeconform -strict -summary -ignore-missing-schemas
 make check       # all of the above except image
 ```
@@ -718,6 +718,6 @@ Goal: a rich, textured look in the spirit of Tux Racer and newer kart racers, re
 - [x] M10 8-bit music and sound fix
 - [x] M11 New track layouts and start/finish gantries
 - [x] M12 Faster game, difficulty levels and aggressive AI
-- [ ] M13 Scenery, sky, banners and rename to Wacky Karts
+- [x] M13 Scenery, sky, banners and rename to Wacky Karts
 - [ ] M14 Characters and karts
 - [ ] M15 Graphics upgrade

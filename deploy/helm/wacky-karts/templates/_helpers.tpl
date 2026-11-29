@@ -1,9 +1,9 @@
 {{/*
 Common labels (PLAN.md §3 chart layout).
 */}}
-{{- define "turbo-karts.labels" -}}
+{{- define "wacky-karts.labels" -}}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
-{{ include "turbo-karts.selectorLabels" . }}
+{{ include "wacky-karts.selectorLabels" . }}
 {{- if .Chart.AppVersion }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 {{- end }}
@@ -13,19 +13,19 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{/*
 Selector labels.
 */}}
-{{- define "turbo-karts.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "turbo-karts.name" . }}
+{{- define "wacky-karts.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "wacky-karts.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
 Expand the release/chart name into a full resource name.
 */}}
-{{- define "turbo-karts.name" -}}
+{{- define "wacky-karts.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
-{{- define "turbo-karts.fullname" -}}
+{{- define "wacky-karts.fullname" -}}
 {{- if .Values.fullnameOverride }}
 {{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
 {{- else }}
@@ -41,6 +41,6 @@ Expand the release/chart name into a full resource name.
 {{/*
 Create the image reference.
 */}}
-{{- define "turbo-karts.image" -}}
+{{- define "wacky-karts.image" -}}
 {{- printf "%s:%s" .Values.image.repository (default .Chart.AppVersion .Values.image.tag) }}
 {{- end }}

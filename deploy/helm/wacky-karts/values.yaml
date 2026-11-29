@@ -1,10 +1,10 @@
-# Default values for the turbo-karts chart (PLAN.md §4 deployment, §7 M7).
+# Default values for the wacky-karts chart (PLAN.md §4 deployment, §7 M7).
 
 replicaCount: 2
 
 image:
   # Override with your registry; the tag defaults to the chart appVersion.
-  repository: turbo-karts
+  repository: wacky-karts
   tag: '1.0.0'
   pullPolicy: IfNotPresent
 
@@ -19,7 +19,7 @@ service:
 ingress:
   enabled: false
   className: nginx
-  host: turbo-karts.example.com
+  host: wacky-karts.example.com
 
 # OpenShift Route; mutually independent from ingress (use one or both).
 route:
