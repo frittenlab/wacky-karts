@@ -275,6 +275,42 @@ export class SplineTrackQuery implements TrackQuery {
   }
 
   /**
+   * Smallest |y - surface| over every route's nearest sample at (x, z)
+   * (M12 containment): at a fork overlap a kart can stand on the other
+   * route's road - branches sit a hair above the main road at the seam -
+   * while its association still reads the main loop, so the containment
+   * check must be able to see the road the kart is actually on. Only
+   * called on the rare gap path of the dev/test containment check, so a
+   * linear scan per route is fine.
+   */
+  nearestRoutePatchGapU(x: number, z: number, y: number): number {
+    let best = Infinity;
+    for (const route of this.routes) {
+      const samples = route.spline.samples;
+      let bi = 0;
+      let bd = Infinity;
+      for (let i = 0; i < samples.length; i++) {
+        const s = samples[i]!;
+        const d = (x - s.pos.x) ** 2 + (z - s.pos.z) ** 2;
+        if (d < bd) {
+          bd = d;
+          bi = i;
+        }
+      }
+      const s = samples[bi]!;
+      const lateral = (x - s.pos.x) * s.normal.x + (z - s.pos.z) * s.normal.z;
+      const h = surfaceHeightAt(this.offroadSurface, {
+        pos: s.pos,
+        width: s.width,
+        lateral,
+        bank: s.bank,
+      });
+      best = Math.min(best, Math.abs(y - h));
+    }
+    return best;
+  }
+
+  /**
    * True when the query point lies beyond a branch's along-track span -
    * behind the fork or past the rejoin by more than the seam margin. Such a
    * kart cannot physically be on the branch, so its association must not

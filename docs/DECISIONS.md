@@ -2,6 +2,147 @@
 
 Format: one line of context, one line of decision.
 
+## M12 - A faster game, difficulty levels and aggressive AI
+
+- **Context:** The plan pins only the AI speed multipliers (0.88 / 0.97 /
+  1.06); every other difficulty lever needed a home that tests could read.
+  **Decision:** One `AiDifficultyPreset` per menu difficulty in `config.ts`
+  (steering, drift appetite, line shape, route caution, item IQ, aggression,
+  ram odds, rubber band, start delay, ram-count range). Item smarts come in
+  three tiers - `random` / `sensible` / `tactical` - that gate every M12
+  behaviour below.
+
+- **Context:** The player's grid slot decides how much traffic a clean
+  player must race through before the position targets (easy 1st-2nd,
+  normal 3rd-5th) are reachable.
+  **Decision:** `playerGridSlot` moves 4 -> 5 (mid-pack): easy stays
+  comfortable to win from, normal traffic has to be raced through. The M6
+  smoke test's grid assertion was updated to 6th/8 accordingly.
+
+- **Context:** The difficulty suite needs a reference opponent that is
+  beatable with drift skill but unbeatable when the player drives clean
+  and slow.
+  **Decision:** A dev-only `AUTOPILOT_PRESET` (speedMul 1, steerGain 2.5,
+  driftCurvatureMul 0.65, driftMaxLevel 3, driftReArmSec 0.05, wobble 0,
+  lateralMul 0.35, itemIQ tactical, riskyRouteChance 1, start 1.05 s)
+  drives the player kart; the "clean" variant (driftMaxLevel 0,
+  steerGain 1.7) is the slow control.
+
+- **Context:** AI start behaviour separates grid position from lap pace -
+  slowing the karts themselves would poison the lap-spread assertions.
+  **Decision:** Per-preset `startDelaySec` ranges only. Every delay >= 1 s
+  still arms the rocket start; easy sprays early presses, normal averages
+  ~0.5 s worse than the reference, hard launches on the button.
+
+- **Context:** Aggression aimed only at the player reads as scripted and
+  leaves the mid-pack static once the player is away.
+  **Decision:** Every AI sees the whole field through one shared
+  `rivals()` callback, and ram attacks are arbitrated through a shared
+  claims map so at most one AI attacks the same kart at a time.
+
+- **Context:** Item cooldowns that ignore why a shot missed punish
+  point-blank self-defence and lead to inert AI item use.
+  **Decision:** Miss cooldowns split by cause; scanning rivals for
+  threats (`scanRivals`) feeds the tactical tier's shield scoping -
+  shields are held for confirmed incoming attacks, nitro is spaced from
+  gate checks, and throws respect gate windows.
+
+- **Context:** A drifting launch off a ramp lands mid-drift with no grip,
+  so anticipating AI must not drift into jump ramps.
+  **Decision:** Drift arming is suppressed across ramp ranges
+  (ramp-aware), and an armed drift is held through timed-gate windows
+  instead of releasing into the gate plane.
+
+- **Context:** Oil slicks are item hazards but the M11 avoidance pipeline
+  only knew about track hazards.
+  **Decision:** `ItemSystem.slickAvoidance()` merges into the same
+  avoidance callback (`[...hazards, ...slicks]`), so one band-dodge code
+  path serves both; slicks inherit the mover/static IQ tiering.
+
+- **Context:** Moving tumbleweeds cross the whole road; a lateral
+  band-dodge that also brakes double-corrects and stalls the AI.
+  **Decision:** Brake ownership: anticipating AI (sensible/tactical)
+  never band-dodge movers - `sweeperThrottle` owns every crossing
+  outright, timing a brake so the weed passes first. An escape-room
+  check and sticky per-kart brake suppression (`sweeperBrakedT`) were
+  tried and removed; ownership alone measured cleaner and faster.
+
+- **Context:** When to brake for a sweeper depends on how far ahead it
+  is, and difficulty should show in that judgement.
+  **Decision:** IQ-tiered sweeper sight: tactical sees
+  `gateLookaheadU` (150 u), sensible 0.45x of it (~67 u) - late braking
+  loses momentum and is part of the normal-vs-hard pace gap. Random
+  never brakes.
+
+- **Context:** A fixed-speed arrival estimate is wrong for karts still
+  accelerating at launch (the start-line weed brakes karts that would
+  have cleared it).
+  **Decision:** Arrival extrapolates 1.5 s of current acceleration from
+  `prevSpeedU` (capped at boost/cruise), the plan margin is contact
+  range + `sweeperPlanMarginU` (2.2) + live lateral tracking error, the
+  wait-vs-brake search is capped at 1.35 s (half a road-spanning
+  sweep), and the brake target speed floors at 0.3x max speed.
+
+- **Context:** Sand strips slow karts, but the M11 AI tests assert
+  measured pace on untouched seeds.
+  **Decision:** Sand dodging is opt-in via a `sandZones` callback (only
+  the live game wires it), IQ-tiered: tactical full sight (40 u),
+  sensible half (clips the edge), random plows through.
+
+- **Context:** Normal vs hard needed a visible, honest pace gap on fork
+  tracks after speed and wobble changes were exhausted.
+  **Decision:** Normal `riskyRouteChance` 0.9 -> 0.65: about a third of
+  the field hesitates at risky shortcuts (dune ledge, meadow diagonal)
+  and pays the long way - worth ~0.8 s mean AI lap on dune. Hard and
+  the reference commit every time.
+
+- **Context:** Rubber banding is spec-pinned per difficulty ("up to
+  +12% when behind, never slows when leading" on hard).
+  **Decision:** The tow applies only to karts behind the player and
+  scales with gap (full effect at `rubberBandRange`), so outright pace
+  is untouched. Hard band 0.12 per spec; ram counts assert per-race
+  ranges with floors (easy 0, normal 1, hard 4) and ceilings (5 / 16 / 50) so "aggressive but bounded" is testable.
+
+- **Context:** Single-race positions are noisy (one seed can strand a
+  strong preset behind a pile-up), but the assertions must stay strict.
+  **Decision:** Normal positions assert the median of 5 seeded races
+  (3rd-5th); win-rate assertions (clean 0/10, drift >= 1/10) run per
+  track with fixed seeds.
+
+- **Context:** Band-dodging a hazard while mid-drift breaks the drift
+  and costs more than the dodge saves.
+  **Decision:** The swing margin is drift-gated (`driftFreeU` 12 around
+  hazards suppresses drift arming, `sweeperShiftU` 12 sizes the dodge),
+  and hazard laterals are measured in the kart's own hinted frame
+  (stacked decks, carried over from M11).
+
+- **Context:** Gate timing: braking for a timed gate while boosting
+  wastes the boost, and full-length braking is only needed at speed.
+  **Decision:** Gate braking is boost-aware (a boosting kart brakes
+  earlier and lighter), gate lookahead splits by role (150 u pursuit vs
+  120 u braking), and sensible-tier gate braking uses 0.45x of the
+  tactical sight (late, momentum-losing).
+
+- **Context:** The M9 containment self-check flagged single ticks where
+  a grounded kart stood on "no" patch - at fork overlaps (the branch
+  road sits a hair above the main road, so the associated route's plane
+  disagrees) and on the dune ledge descent (flank patches differ by
+  more than tolerance).
+  **Decision:** The check accepts flank samples +/-2 along the route and
+  any route's nearest patch (`nearestRoutePatchGapU`) before counting a
+  violation - only a kart standing on no nearby patch at all is off the
+  surface. Physics is untouched; this is purely the dev/test probe
+  learning the piecewise surface.
+
+- **Context:** The M6 smoke test held ArrowRight for a fixed 800 ms and
+  compared headings before/after; under load the sim covers more track
+  per wall-clock second, the kart reaches the right barrier, and the
+  wall slide realignment points the nose along a left-curving tangent -
+  raising the heading and failing the assertion.
+  **Decision:** The test polls while holding the key and requires the
+  heading to drop 0.05 rad at some point (observable within the first
+  few input ticks, long before any wall), then releases.
+
 ## M11 - New track layouts and start/finish gantries
 
 - **Context:** §4.5 requires lap counting and positions to stay correct on

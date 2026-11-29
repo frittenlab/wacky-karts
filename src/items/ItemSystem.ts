@@ -2,6 +2,7 @@ import { CONFIG } from '../config';
 import type { Rng } from '../core/rng';
 import type { Kart, KartInput, TrackQuery } from '../kart/Kart';
 import type { Spline } from '../track/spline';
+import type { HazardAvoidInfo } from '../track/hazards';
 import { rollItem } from './rollTable';
 
 /**
@@ -132,6 +133,21 @@ export class ItemSystem {
       slicks: this.slicks.map((s) => ({ x: s.x, y: s.y, z: s.z })),
       projectiles: this.projectiles.map((p) => ({ x: p.x, y: p.y, z: p.z, kind: p.kind })),
     };
+  }
+
+  /**
+   * Live oil slicks as avoid circles for AI hazard avoidance (M12): unlike
+   * static hazards these move (they are dropped mid-race), so callers merge
+   * them into the avoidance snapshot every tick. The owner dodges its own
+   * slick too for the first moments - no immunity in the avoidance layer.
+   */
+  slickAvoidance(): HazardAvoidInfo[] {
+    return this.slicks.map((s) => ({
+      x: s.x,
+      y: s.y,
+      z: s.z,
+      radius: CONFIG.items.oilRadius,
+    }));
   }
 
   private finishRoll(kart: Kart, positions: ReadonlyMap<number, number>, total: number): void {

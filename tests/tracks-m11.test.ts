@@ -38,6 +38,16 @@ function maxLapSec(def: TrackDef): number {
   return def.id === 'dune-canyon' ? 70 : 60;
 }
 
+/**
+ * §4.4 lap-time floor: the target minus ~20%, catching degenerate short
+ * laps (cuts). Scaled for the M12 speed bump (30 -> 33 u/s): a clean lap
+ * is now ~9% quicker, so the old flat 45 s floor cut into Meadow's range.
+ */
+function minLapSec(def: TrackDef): number {
+  if (def.id === 'neon-skyway') return 56;
+  return def.id === 'dune-canyon' ? 48 : 41;
+}
+
 /** Close approaches between samples far apart in arc (see layout test). */
 interface CloseApproach {
   tA: number;
@@ -265,7 +275,7 @@ describe('M11: rebuilt tracks (PLAN.md §4.4)', () => {
             expect(
               lap!,
               `${def.id} kart ${kart} best lap not under the floor`,
-            ).toBeGreaterThanOrEqual(45);
+            ).toBeGreaterThanOrEqual(minLapSec(def));
             expect(lap!, `${def.id} kart ${kart} best lap within §4.4 range`).toBeLessThanOrEqual(
               maxLapSec(def),
             );

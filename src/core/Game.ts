@@ -772,6 +772,11 @@ export class Game {
     const rng = new Rng(AI_SEED_BASE + this.raceCount);
     const race = this.race!;
     const playerProgress = (): number => race.stateOf(this.player).tracker.progress;
+    // Shared per-race state for M12 traffic aggression: every AI sees the
+    // whole field (they fight each other, not only the player) and ram
+    // claims are arbitrated so at most one AI attacks the same kart.
+    const rivals = (): readonly Kart[] => this.karts;
+    const ramClaims = new Map<number, { by: number; at: number }>();
     this.controllers = [
       // Dev-only autopilot (M8 full-GP soak test): the player kart is
       // driven by the same AI as the opponents.
@@ -783,7 +788,10 @@ export class Game {
             difficulty: this.setupScreen.difficultyOf,
             playerProgress,
             ownProgress: playerProgress,
-            hazards: () => this.hazards!.avoidanceInfo(),
+            hazards: () => [...this.hazards!.avoidanceInfo(), ...this.items!.slickAvoidance()],
+            sandZones: () => this.hazards!.sandAvoidance(),
+            rivals,
+            ramClaims,
           })
         : new PlayerController(this.input),
       ...this.karts.slice(1).map(
@@ -795,7 +803,10 @@ export class Game {
             difficulty: this.setupScreen.difficultyOf,
             playerProgress,
             ownProgress: () => race.stateOf(kart).tracker.progress,
-            hazards: () => this.hazards!.avoidanceInfo(),
+            hazards: () => [...this.hazards!.avoidanceInfo(), ...this.items!.slickAvoidance()],
+            sandZones: () => this.hazards!.sandAvoidance(),
+            rivals,
+            ramClaims,
           }),
       ),
     ];

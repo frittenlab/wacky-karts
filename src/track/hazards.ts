@@ -23,6 +23,13 @@ export interface StaticObstacle {
   y: number;
   z: number;
   radius: number;
+  /**
+   * Lateral offset in the hazard's own track frame (u, M12): known at
+   * plan time for bales. The AI uses it to engage its dodge from the
+   * hazard's frame - projecting into the kart's frame rotates through
+   * corner approaches and mis-reports corner-inside bales.
+   */
+  lateral?: number;
 }
 
 /** A slow sand patch across (part of) the road (M11). */
@@ -39,6 +46,18 @@ export interface SandZone {
   heading: number;
   /** Road width at the patch centre (u), for the renderer (M11). */
   width: number;
+}
+
+/**
+ * Sand strip for AI line planning (M12): arc range plus the half of the
+ * across-road coverage the patch actually slows (widthFrac of the road
+ * half-width around the centreline).
+ */
+export interface SandZoneInfo {
+  fromT: number;
+  toT: number;
+  /** Half of the across-road coverage around the centreline (u). */
+  latHalf: number;
 }
 
 /** Anchor of a moving hazard: everything but the lateral offset (M11). */
@@ -90,6 +109,7 @@ export function planHazards(
         }),
         z: p.pos.z + p.normal.z * lateral,
         radius: CONFIG.hazards.baleRadius,
+        lateral,
       });
     } else if (h.kind === 'sand') {
       const from = h.t - halfZone;
@@ -156,11 +176,56 @@ export interface HazardRenderState {
   active: boolean;
 }
 
-/** A blocking hazard the AI steers around (M11 §4.6). */
+/**
+ * A blocking hazard the AI steers around (M11 §4.6). Moving hazards add
+ * anticipation fields (M12): the AI dodges where a tumbleweed will be,
+ * and times its arrival at closed gates instead of ploughing into them.
+ */
 export interface HazardAvoidInfo {
   x: number;
   z: number;
+  /**
+   * Lateral offset in the hazard's own track frame (u, signed; M12):
+   * bales carry their plan-time offset, tumbleweeds their current sweep
+   * position. Frame-stable, unlike projecting into the kart's frame.
+   */
+  lateral?: number;
+  /**
+   * Road height at the hazard (M12): multi-deck tracks reuse the air
+   * above/below other road sections, so far-ahead checks (gate timing)
+   * must skip hazards on another deck (|dy| > 2.5 u).
+   */
+  y: number;
   radius: number;
+  /**
+   * Moving hazard (M12): predicted centre `dtSec` from now. Static
+   * hazards omit it.
+   */
+  predict?: (dtSec: number) => { x: number; z: number };
+  /**
+   * Moving hazard (M12): predicted lateral offset `dtSec` from now, in
+   * the hazard's own track frame - frame-stable, unlike projecting the
+   * world position into the kart's rotating frame. Tumbleweeds only.
+   */
+  predictLateral?: (dtSec: number) => number;
+  /**
+   * Timed gate (M12): seconds until the gate opens. Present only while
+   * closed - the gate blocks the whole road, so there is no lateral
+   * dodge; the only skilled play is arriving after it opens.
+   */
+  opensInSec?: number;
+  /**
+   * Timed gate (M12): seconds until the gate closes. Present only while
+   * open, so anticipating AI can see a gate closing in front of them.
+   */
+  closesInSec?: number;
+  /**
+   * Normalized main-loop track parameter of a moving hazard (M12): path
+   * distance along the lap is the true approach measure - the Euclidean
+   * projection underestimates it around bends and even points behind the
+   * local tangent, so a gate around a corner would be seen too late.
+   */
+  t?: number;
 }
 
 export class HazardSystem {
@@ -336,6 +401,15 @@ export class HazardSystem {
     }
   }
 
+  /** Sand strips (M12): arc ranges + lateral coverage for AI line planning. */
+  sandAvoidance(): SandZoneInfo[] {
+    return this.plan.sand.map((z) => ({
+      fromT: z.from,
+      toT: z.to,
+      latHalf: (z.width / 2) * z.widthFrac,
+    }));
+  }
+
   /** Tumbleweeds and closed gates: spin-out on contact (M11 §4.4). */
   private applyMoving(kart: Kart, n: { t: number; lateral: number; width: number }): void {
     for (const a of this.plan.anchors) {
@@ -431,7 +505,7 @@ export class HazardSystem {
   avoidanceInfo(): HazardAvoidInfo[] {
     const out: HazardAvoidInfo[] = [];
     for (const o of this.obstacles) {
-      out.push({ x: o.x, z: o.z, radius: o.radius });
+      out.push({ x: o.x, y: o.y, z: o.z, radius: o.radius, lateral: o.lateral });
     }
     // Reachable solid structures (pillars, scenery): discrete obstacles
     // the AI steers around. Wall ribbons are excluded on purpose - they
@@ -441,17 +515,61 @@ export class HazardSystem {
       if (!s.avoid) continue;
       out.push({
         x: s.x,
+        y: s.y,
         z: s.z,
         radius: s.kind === 'circle' ? s.radius : Math.max(s.halfU, s.halfV),
       });
     }
-    for (const h of this.renderState()) {
-      if (h.kind === 'tumbleweed' || (h.kind === 'gate' && h.active)) {
+    for (const a of this.plan.anchors) {
+      if (a.kind === 'tumbleweed') {
+        const lateral = tumbleweedLateral(a, this.time);
+        const y =
+          surfaceHeightAt(this.surface, {
+            pos: a.pos,
+            width: a.width,
+            lateral,
+            bank: a.bank,
+          }) + CONFIG.hazards.tumbleweedRadius;
         out.push({
-          x: h.x,
-          z: h.z,
-          radius: Math.max(h.halfWidth, CONFIG.hazards.tumbleweedRadius),
+          x: a.pos.x + a.normal.x * lateral,
+          y,
+          z: a.pos.z + a.normal.z * lateral,
+          radius: CONFIG.hazards.tumbleweedRadius,
+          t: a.t,
+          lateral,
+          // Where the weed will be: deterministic sweep, so the AI can
+          // dodge the arrival position instead of the current one (M12).
+          predict: (dtSec: number): { x: number; z: number } => {
+            const l = tumbleweedLateral(a, this.time + dtSec);
+            return { x: a.pos.x + a.normal.x * l, z: a.pos.z + a.normal.z * l };
+          },
+          predictLateral: (dtSec: number): number => tumbleweedLateral(a, this.time + dtSec),
         });
+      } else {
+        // Gates span the whole road: no dodge circle (the old huge radius
+        // just shoved karts onto the wall), only the cycle timing so
+        // anticipating AI can time their arrival (M12).
+        const period = CONFIG.hazards.gatePeriodSec;
+        const phase = (this.time / period + a.phase) % 1;
+        if (phase < CONFIG.hazards.gateClosedFrac) {
+          out.push({
+            x: a.pos.x,
+            y: a.pos.y,
+            z: a.pos.z,
+            radius: CONFIG.hazards.gateZoneHalfU,
+            t: a.t,
+            opensInSec: (CONFIG.hazards.gateClosedFrac - phase) * period,
+          });
+        } else {
+          out.push({
+            x: a.pos.x,
+            y: a.pos.y,
+            z: a.pos.z,
+            radius: CONFIG.hazards.gateZoneHalfU,
+            t: a.t,
+            closesInSec: (1 - phase) * period,
+          });
+        }
       }
     }
     return out;

@@ -3,6 +3,127 @@
  * nothing else in src/ may contain magic numbers (see PLAN.md §8).
  */
 
+/** Difficulty preset shape (§4.6, M12); one per menu difficulty. */
+export interface AiDifficultyPreset {
+  /** AI max-speed multiplier (M12: 0.88 / 0.97 / 1.06). */
+  speedMul: number;
+  /** Steering gain towards the pursuit point. */
+  steerGain: number;
+  /** Multiplier on the drift curvature threshold (lower = drifts more). */
+  driftCurvatureMul: number;
+  /** Chance of taking a risky shortcut at a fork. */
+  riskyRouteChance: number;
+  /** Mini-turbo level the AI charges to before releasing (0 = never). */
+  driftMaxLevel: number;
+  /** Re-arm time after releasing a drift (s). */
+  driftReArmSec: number;
+  /** Multiplier on the line wobble amplitude. */
+  wobbleMul: number;
+  /** Multiplier on the racing line's max lateral offset. */
+  lateralMul: number;
+  /** Item usage smarts (M12): random / sensible / tactical. */
+  itemIQ: 'random' | 'sensible' | 'tactical';
+  /** Base aggression level (blocking/squeezing strength). */
+  aggression: number;
+  /** Per-encounter chance to cover an overtaking chaser. */
+  blockEngage: number;
+  /** Ram initiation chance per second (before personality scaling). */
+  ramChancePerSec: number;
+  /** Rubber band: how much a leading AI is slowed (Hard never). */
+  rubberBandAhead: number;
+  /** Rubber band: how much a trailing AI is boosted (Easy never). */
+  rubberBandBehind: number;
+  /**
+   * Throttle start delay during the countdown (s) (M12): a press inside
+   * [1, 3) arms the start boost, earlier presses do not (same rule as the
+   * player). Easy is dozy, Normal and Hard react like skilled opponents -
+   * most of their delays fall inside the boost window.
+   */
+  startDelaySec: readonly [number, number];
+  /**
+   * Expected rams per 3-lap 8-kart race, all AI summed (M12 test). The
+   * floor is low on purpose: tracks with branching routes (dune-canyon)
+   * split the field, and a spread-out pack has few ram opportunities.
+   */
+  ramPerRaceRange: readonly [number, number];
+}
+
+const AI_DIFFICULTY_PRESETS: Record<'easy' | 'normal' | 'hard', AiDifficultyPreset> = {
+  easy: {
+    speedMul: 0.88,
+    steerGain: 1.35,
+    driftCurvatureMul: 1.5,
+    riskyRouteChance: 0,
+    driftMaxLevel: 1,
+    driftReArmSec: 2.5,
+    wobbleMul: 1.7,
+    lateralMul: 1.0,
+    itemIQ: 'random',
+    aggression: 0.2,
+    blockEngage: 0.15,
+    ramChancePerSec: 0.01,
+    rubberBandAhead: 0.08,
+    rubberBandBehind: 0,
+    startDelaySec: [0.5, 2.8],
+    ramPerRaceRange: [0, 5],
+  },
+  normal: {
+    speedMul: 0.97,
+    steerGain: 1.75,
+    driftCurvatureMul: 0.9,
+    // Route commitment (M12): Normal hesitates at the risky shortcut -
+    // about a third of the field stays on the safe main loop, paying
+    // the longer way around fork tracks (dune-canyon's cliff ledge,
+    // meadow's diagonal). That route caution is a visible difficulty
+    // tell and most of the remaining normal-vs-hard lap spread; Hard
+    // and the reference autopilot commit every time.
+    riskyRouteChance: 0.65,
+    driftMaxLevel: 2,
+    driftReArmSec: 1.2,
+    // A visibly less tidy line than Hard (M12): the wobble costs a few
+    // tenths a lap, which is exactly the normal-vs-hard pace gap the
+    // spread assertions measure, and it drops the mid-pack starts that
+    // put a clean player 3rd-5th instead of 1st-2nd.
+    wobbleMul: 1.0,
+    lateralMul: 0.65,
+    itemIQ: 'sensible',
+    aggression: 0.55,
+    blockEngage: 0.85,
+    ramChancePerSec: 0.04,
+    rubberBandAhead: 0.06,
+    rubberBandBehind: 0.06,
+    // Mediocre starters (M12): a wide, late delay range. The rocket-start
+    // window opens at 1 s, so every Normal AI still arms the boost, but
+    // the average grid loses ~0.5 s to the reference's 1.05 s press -
+    // enough to sit mid-pack without touching lap pace.
+    startDelaySec: [1.0, 2.2],
+    ramPerRaceRange: [1, 16],
+  },
+  hard: {
+    speedMul: 1.06,
+    steerGain: 1.9,
+    driftCurvatureMul: 0.74,
+    riskyRouteChance: 0.9,
+    driftMaxLevel: 3,
+    driftReArmSec: 0.3,
+    wobbleMul: 0.4,
+    lateralMul: 0.5,
+    itemIQ: 'tactical',
+    aggression: 1.0,
+    blockEngage: 1.0,
+    ramChancePerSec: 0.25,
+    rubberBandAhead: 0,
+    // PLAN difficulty table (M12): "up to +12% when behind, never slows
+    // when leading". The tow only ever applies to karts behind the
+    // player and scales with the gap (full +12% at rubberBandRange), so
+    // Hard's outright pace is untouched - but a clean breakaway is
+    // still contested, which is the point of the mastery test.
+    rubberBandBehind: 0.12,
+    startDelaySec: [1.0, 1.4],
+    ramPerRaceRange: [4, 50],
+  },
+};
+
 export const CONFIG = {
   /** Fixed simulation rate (Hz). Rendering runs on requestAnimationFrame. */
   tickRateHz: 60,
@@ -14,11 +135,15 @@ export const CONFIG = {
   maxCatchUpTicks: 8,
 
   kart: {
-    /** Forward top speed (units/s). */
-    maxSpeed: 30,
+    /**
+     * Forward top speed (units/s). M12: raised 30 -> 33 with acceleration
+     * scaled to match, making the whole game ~10% faster. The player and
+     * the AI share this base speed.
+     */
+    maxSpeed: 33,
     reverseMaxSpeed: 8,
     /** Engine acceleration at standstill (u/s^2); eases off near top speed. */
-    engineAccel: 24,
+    engineAccel: 26.4,
     brakeDecel: 34,
     reverseAccel: 10,
     /** Rolling drag when coasting (u/s^2). */
@@ -166,18 +291,26 @@ export const CONFIG = {
 
   ai: {
     count: 7,
-    /** Roster: original names and colours (§4.6). */
+    /**
+     * Roster: original names and colours (§4.6). `aggression` is the
+     * per-racer personality multiplier on the difficulty's aggression
+     * (M12): Rusty and Bolt are rough, Mika and Juniper race clean.
+     */
     roster: [
-      { name: 'Volt', color: 0xffd23e },
-      { name: 'Pepper', color: 0xff5a4d },
-      { name: 'Rusty', color: 0xb0693a },
-      { name: 'Mika', color: 0x4dd8ff },
-      { name: 'Bolt', color: 0x9df26e },
-      { name: 'Juniper', color: 0x3ecf8e },
-      { name: 'Zed', color: 0xb08cff },
+      { name: 'Volt', color: 0xffd23e, aggression: 1.0 },
+      { name: 'Pepper', color: 0xff5a4d, aggression: 1.1 },
+      { name: 'Rusty', color: 0xb0693a, aggression: 1.35 },
+      { name: 'Mika', color: 0x4dd8ff, aggression: 0.55 },
+      { name: 'Bolt', color: 0x9df26e, aggression: 1.35 },
+      { name: 'Juniper', color: 0x3ecf8e, aggression: 0.6 },
+      { name: 'Zed', color: 0xb08cff, aggression: 0.95 },
     ],
-    /** The player's slot on the 8-slot starting grid (0-based). */
-    playerGridSlot: 4,
+    /**
+     * The player's slot on the 8-slot starting grid (0-based). Row 3: the
+     * player starts mid-pack, so Easy is still comfortable to win from and
+     * Normal traffic has to be raced through (M12 position targets).
+     */
+    playerGridSlot: 5,
     /** Pure-pursuit lookahead (u) at standstill and at top speed (§4.6). */
     lookaheadMin: 8,
     lookaheadMax: 15,
@@ -192,15 +325,48 @@ export const CONFIG = {
     steerGain: 1.6,
     /** Track curvature (rad/u) above which the AI drifts through a corner. */
     driftCurvature: 0.045,
-    /** Rubber-band: AI max-speed scale range relative to the player (§4.6). */
-    rubberBand: 0.08,
-    /** Player lead (laps) at which the rubber band saturates. */
-    rubberBandRange: 0.4,
-    /** Throttle start delay during the countdown (s): in [1, 3) arms the
-     *  start boost, earlier presses do not (same rule as the player). */
-    startDelaySec: [0.4, 2.6],
+    /**
+     * Player lead (laps) at which the rubber band saturates. Tight on
+     * purpose (M12): the band is a close-racing catchup, not a tractor
+     * beam - a leader more than a few seconds clear has earned the gap,
+     * and a skilled player who breaks away can hold it.
+     */
+    rubberBandRange: 0.15,
+    /**
+     * Euclidean range (u) within which rival karts count for traffic
+     * aggression and item tactics (M12): close-quarters systems only, so
+     * a kart on a far section of the loop is never mistaken for a chaser.
+     */
+    scanRangeU: 50,
+    /**
+     * Moving-hazard anticipation (M12): how far ahead (u) AI read timed
+     * gates to time their arrival. Easy AI (itemIQ 'random') do not
+     * anticipate at all - they blunder through like the player who has
+     * not learned the track yet.
+     */
+    gateLookaheadU: 150,
+    /**
+     * When the M12 reference autopilot presses throttle during the
+     * countdown: just inside the start-boost window, i.e. the perfectly
+     * timed rocket start of a skilled player.
+     */
+    referenceStartPressSec: 1.05,
     /** Item use: delay range after receiving an item (s). */
     itemUseDelaySec: [0.8, 2.5],
+    /**
+     * Item tactics (M12): ranges the sensible/tactical item rules use.
+     * 'random' (Easy) ignores them and fires when the delay ends.
+     */
+    itemTactics: {
+      /** Oil Slick: drop when a chaser is this close behind (u). */
+      oilChaserRangeU: 12,
+      /** Orbs: fire when a kart is within this range ahead (u). */
+      orbRangeU: 45,
+      /** Shield Bubble: raise when a chaser is this close behind (u). */
+      shieldDangerRangeU: 20,
+      /** Hold any item at most this long before using it anyway (s). */
+      staleSec: 12,
+    },
     /**
      * Route choice at forks (M11 §4.6): decision distance ahead of the
      * split (u); the chance of taking the risky shortcut itself comes from
@@ -211,14 +377,112 @@ export const CONFIG = {
      * Hazard avoidance (M11 §4.6): hazards within this distance ahead of
      * the AI's line shift the racing line away, by up to this many units.
      */
-    hazardLookaheadU: 16,
+    hazardLookaheadU: 30,
+    /**
+     * Static-hazard dodge engagement margin beyond the contact radius
+     * (u, M12): the pursuit path swings a few units inside/outside the
+     * nominal line through corners, so hazards slightly beyond contact
+     * range of the line are still engaged preventively (meadow bales).
+     */
+    hazardSwingU: 3.0,
+    /**
+     * Sweeper arrival window (s, M12): the tumbleweed band dodge covers
+     * the weed positions between arrival minus and plus this window. A
+     * kart is only within contact range of the anchor for ~0.15 s, so a
+     * wide window covers the whole sweeping road and degenerates the
+     * dodge into a coin flip between the edges; it must stay just above
+     * the arrival-estimate error.
+     */
+    sweeperWindowSec: 0.35,
+    /**
+     * Extra clearance (u, M12) a sweeper crossing window must hold
+     * beyond contact range before the timing brake trusts it as clean:
+     * the arrival estimate carries ~0.5 s of error (boost endings,
+     * deceleration ramps), which at sweep speed is several units of
+     * weed phase.
+     */
+    sweeperPlanMarginU: 2.2,
     hazardAvoidShiftU: 2.6,
-    /** Difficulty presets (§4.6); selectable via defaultDifficulty. */
-    difficulties: {
-      easy: { speedMul: 0.86, steerGain: 1.3, driftCurvatureMul: 1.3, riskyRouteChance: 0.3 },
-      normal: { speedMul: 0.94, steerGain: 1.6, driftCurvatureMul: 1.0, riskyRouteChance: 0.45 },
-      hard: { speedMul: 1.0, steerGain: 1.9, driftCurvatureMul: 0.85, riskyRouteChance: 0.6 },
+    /**
+     * Suppress drifting while dodging a hazard closer than this (u): a
+     * sliding kart (lateral grip halved) cannot hold a precision line, so
+     * skilled drivers straighten up to thread obstacles (M12). Kept short
+     * on purpose: on a sweeper-dense track (dune-canyon) a long
+     * drift-free zone per approach costs the drifter more in lost
+     * mini-turbos than the dodge saves - a road-spanning sweeper is
+     * dodged with a wide line, which a drift slides into anyway.
+     */
+    hazardDodgeDriftFreeU: 12,
+    /**
+     * Distance (u) over which the racing line actually shifts for a
+     * road-spanning sweeper (M12). The band is PREDICTED from
+     * gateLookaheadU out, but holding a shifted (wide) line through the
+     * whole approach wrecks the racing line through sweepers - so the
+     * shift itself only ramps in over the last ~1.5 s, the same lane
+     * change time a human commits to.
+     */
+    sweeperShiftU: 50,
+    /**
+     * Sand-strip dodge (u, M12): strips within this distance ahead of
+     * the line shift the line off the patch, clearing it by
+     * sandMarginU. The strips sit across the middle of the road; a
+     * centre-line kart rolls through at the sand cap (~1 s per strip on
+     * dune-canyon), and the cap also breaks the sweeper arrival
+     * prediction - a capped kart arrives ~0.6 s later than planned.
+     */
+    sandLookaheadU: 40,
+    sandMarginU: 1.2,
+    /**
+     * Traffic aggression (M12): blocking, squeezing and ramming. All
+     * aggression is expressed as lateral shifts of the racing line,
+     * rate-limited (beatable with a feint) and clamped inside the road:
+     * the AI never leaves the track or drives into hazards to attack.
+     */
+    aggression: {
+      /** No blocking, squeezing or ramming before this long after GO (s). */
+      fairnessStartSec: 3,
+      /** A chaser within this range behind that has moved out to overtake
+       *  is covered (M12 blocking). */
+      blockRangeU: 12,
+      /** Lateral separation (u) at which a chaser reads as "moved out". */
+      blockOvertakeLateralU: 1.2,
+      /** Rate limit for aggression-driven line shifts (u/s). */
+      shiftRateU: 3,
+      /** Rate limit while ramming (u/s): the lunge is a sharper move. */
+      ramShiftRateU: 5,
+      /** Max magnitude of an aggression line shift (u). */
+      maxShiftU: 3.2,
+      /** Along-track distance (u) within which a kart counts as alongside. */
+      squeezeAlongU: 3.5,
+      /** Squeeze shift towards an alongside kart (u), scaled by the
+       *  effective aggression (difficulty x personality). */
+      squeezeShiftU: 1.5,
+      /** Ram target search range (u, alongside to slightly ahead/behind). */
+      ramRangeU: 7,
+      /** Ram maneuver length (s). */
+      ramDurationSec: [0.5, 0.9],
+      /** Cooldown after a ram that connected (s). */
+      ramCooldownSec: [4, 8],
+      /** Cooldown after a missed/dodged ram (s): a feint beats the lunge. */
+      ramMissCooldownSec: [1.5, 3],
+      /** A ram claim not renewed for this long (s) may be taken over. */
+      ramClaimTtlSec: 1.5,
+      /**
+       * Open-edge safety (u): Easy and Normal never ram when the target
+       * (or the rammer itself) is on a no-wall section, or within this
+       * distance ahead of one - the bump could not push the target off.
+       * Hard may ram there (M12), but still never leaves the road itself.
+       */
+      openEdgeMarginU: 10,
     },
+    /**
+     * Difficulty presets (§4.6, M12), one per menu difficulty: see
+     * AiDifficultyPreset above for the fields. The rubber band is per
+     * preset: Easy only slows leading AI (never boosts the chasers),
+     * Normal is symmetric, Hard boosts chasers by up to +12% and never
+     * slows the leader.
+     */
+    difficulties: AI_DIFFICULTY_PRESETS,
     defaultDifficulty: 'normal',
   },
 
@@ -327,9 +591,12 @@ export const CONFIG = {
      *  the road edge (u). */
     tumbleweedPeriodSec: 5,
     tumbleweedReachU: 3,
-    /** Timed gates: full cycle (s) and the fraction of it spent closed. */
+    /** Timed gates: full cycle (s) and the fraction of it spent closed.
+     *  Kept under a half cycle (M12): 'tactical' drivers brake for closed
+     *  gates, so a longer closed fraction taxes Hard more than Normal and
+     *  compresses the pace spread instead of widening it. */
     gatePeriodSec: 4,
-    gateClosedFrac: 0.55,
+    gateClosedFrac: 0.45,
     /** Gate trigger half-length along the track (u). */
     gateZoneHalfU: 1.2,
     /** Spin-out length after a tumbleweed or closed-gate hit (s, §4.4). */

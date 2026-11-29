@@ -62,6 +62,12 @@ export interface TrackQuery {
    * Null when the offset runs off an open branch's end.
    */
   patchSurfaceAt(n: RoutedNearest, x: number, z: number, offset: number): number | null;
+  /**
+   * Smallest |y - surface| over every route's nearest sample at (x, z)
+   * (M12 containment): at a fork overlap a kart can stand on another
+   * route's road while its association reads the main loop.
+   */
+  nearestRoutePatchGapU(x: number, z: number, y: number): number;
 }
 
 export interface KartOptions {

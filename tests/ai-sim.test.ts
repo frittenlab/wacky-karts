@@ -30,6 +30,10 @@ interface SimSummary {
   spinOuts: number[];
   /** Times each kart fell off and respawned. */
   falls: number[];
+  /** Aggressive ram connections in the race, all AI summed (M12). */
+  rams: number;
+  /** Race time of the first ram (s since race start; M12 fairness). */
+  firstRamAt: number | null;
 }
 
 function simulate(def: TrackDef, difficulty: AiDifficulty, seed: number): SimSummary {
@@ -49,6 +53,8 @@ function simulate(def: TrackDef, difficulty: AiDifficulty, seed: number): SimSum
     karts.map((k) => spline.nearest(k.x, k.z).t),
   );
   const rng = new Rng(seed);
+  const ramClaims = new Map<number, { by: number; at: number }>();
+  const rivals = (): readonly Kart[] => karts;
   const controllers = karts.map(
     (kart) =>
       new AIController({
@@ -59,6 +65,8 @@ function simulate(def: TrackDef, difficulty: AiDifficulty, seed: number): SimSum
         // All-AI field: the rubber band references the pole sitter.
         playerProgress: () => race.stateOf(karts[0]!).tracker.progress,
         ownProgress: () => race.stateOf(kart).tracker.progress,
+        rivals,
+        ramClaims,
       }),
   );
   const items = new ItemSystem(def.itemBoxRows, spline, new Rng(seed + 1));
@@ -90,6 +98,8 @@ function simulate(def: TrackDef, difficulty: AiDifficulty, seed: number): SimSum
     bestLaps: karts.map((k) => race.stateOf(k).bestLap),
     spinOuts,
     falls,
+    rams: controllers.reduce((sum, c) => sum + c.rams, 0),
+    firstRamAt: controllers.flatMap((c) => c.ramLog).sort((a, b) => a - b)[0] ?? null,
   };
 }
 
@@ -108,7 +118,8 @@ function formatSummary(s: SimSummary): string {
     `finish ${leaderTime(s)?.toFixed(1) ?? 'DNF'}..${last.toFixed(1)}s ` +
     `bestLap ${bestLap.toFixed(1)}s ` +
     `spins ${s.spinOuts.reduce((a, b) => a + b, 0)} ` +
-    `falls ${s.falls.reduce((a, b) => a + b, 0)}`
+    `falls ${s.falls.reduce((a, b) => a + b, 0)} ` +
+    `rams ${s.rams}`
   );
 }
 

@@ -356,14 +356,20 @@ export class Race {
           // sample. Where a steep off-road blend meets tight curvature,
           // adjacent patches differ by more than the tolerance and a
           // kart crossing the patch boundary matches either side for a
-          // tick (M11 upper switchbacks), with the ground clamp's y
-          // feedback dithering the sample choice exactly on the
-          // cost-equidistant boundary. Accept either neighbour patch;
-          // only a kart standing on no nearby patch is off the surface.
-          for (const step of [-1, 1]) {
+          // tick (M11 upper switchbacks; M12 dune ledge descent), with
+          // the ground clamp's y feedback dithering the sample choice
+          // exactly on the cost-equidistant boundary. Accept the near
+          // flank patches on both sides; only a kart standing on no
+          // nearby patch is off the surface. At a fork overlap the kart
+          // can stand on the OTHER route's road - branches sit a hair
+          // above the main road at the seam (M11) - while this
+          // association still reads the main loop, so accept any
+          // route's nearest patch too (M12).
+          for (const step of [-2, -1, 1, 2]) {
             const patchY = track.patchSurfaceAt(nearest, kart.x, kart.z, step);
             if (patchY !== null) gap = Math.min(gap, Math.abs(kart.y - patchY));
           }
+          gap = Math.min(gap, track.nearestRoutePatchGapU(kart.x, kart.z, kart.y));
         }
         if (gap > 0.5) {
           this.surfaceTicks++;

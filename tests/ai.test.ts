@@ -21,22 +21,42 @@ function makeTrack(): TrackQuery & { spline: Spline } {
 
 const DT = 1 / CONFIG.tickRateHz;
 
-describe('rubber-band scale (PLAN.md §4.6)', () => {
+describe('rubber-band scale (PLAN.md §4.6, M12 per difficulty)', () => {
+  const easy = CONFIG.ai.difficulties.easy;
+  const normal = CONFIG.ai.difficulties.normal;
+  const hard = CONFIG.ai.difficulties.hard;
+
   it('is neutral when the race is level', () => {
-    expect(rubberBandScale(0)).toBeCloseTo(1, 10);
+    expect(rubberBandScale(0, normal)).toBeCloseTo(1, 10);
   });
 
-  it('speeds the AI up when the player is ahead, and vice versa', () => {
-    const band = CONFIG.ai.rubberBand;
-    expect(rubberBandScale(CONFIG.ai.rubberBandRange)).toBeCloseTo(1 + band, 10);
-    expect(rubberBandScale(-CONFIG.ai.rubberBandRange)).toBeCloseTo(1 - band, 10);
-    expect(rubberBandScale(CONFIG.ai.rubberBandRange / 2)).toBeCloseTo(1 + band / 2, 10);
+  it('normal is symmetric: boosts chasers and slows leaders alike', () => {
+    expect(rubberBandScale(CONFIG.ai.rubberBandRange, normal)).toBeCloseTo(
+      1 + normal.rubberBandBehind,
+      10,
+    );
+    expect(rubberBandScale(-CONFIG.ai.rubberBandRange, normal)).toBeCloseTo(
+      1 - normal.rubberBandAhead,
+      10,
+    );
+  });
+
+  it('easy only slows leading AI and never boosts the chasers', () => {
+    expect(easy.rubberBandBehind).toBe(0);
+    expect(rubberBandScale(10, easy)).toBeCloseTo(1, 10);
+    expect(rubberBandScale(-10, easy)).toBeCloseTo(1 - easy.rubberBandAhead, 10);
+  });
+
+  it('hard boosts chasers by up to +12% and never slows the leader', () => {
+    expect(hard.rubberBandAhead).toBe(0);
+    expect(rubberBandScale(10, hard)).toBeCloseTo(1 + hard.rubberBandBehind, 10);
+    expect(hard.rubberBandBehind).toBeLessThanOrEqual(0.12);
+    expect(rubberBandScale(-10, hard)).toBeCloseTo(1, 10);
   });
 
   it('saturates at the configured band', () => {
-    const band = CONFIG.ai.rubberBand;
-    expect(rubberBandScale(10)).toBeCloseTo(1 + band, 10);
-    expect(rubberBandScale(-10)).toBeCloseTo(1 - band, 10);
+    expect(rubberBandScale(10, normal)).toBeCloseTo(1 + normal.rubberBandBehind, 10);
+    expect(rubberBandScale(-10, normal)).toBeCloseTo(1 - normal.rubberBandAhead, 10);
   });
 });
 
@@ -64,8 +84,9 @@ describe('AIController', () => {
       }
       waited += DT;
     }
-    expect(throttleSeen).toBeGreaterThanOrEqual(CONFIG.ai.startDelaySec[0] - DT);
-    expect(throttleSeen).toBeLessThan(CONFIG.ai.startDelaySec[1] + DT);
+    const delaySec = CONFIG.ai.difficulties[CONFIG.ai.defaultDifficulty].startDelaySec;
+    expect(throttleSeen).toBeGreaterThanOrEqual(delaySec[0] - DT);
+    expect(throttleSeen).toBeLessThan(delaySec[1] + DT);
   });
 
   it('an 8-kart race with 7 AI finishes with everyone completing the laps', () => {

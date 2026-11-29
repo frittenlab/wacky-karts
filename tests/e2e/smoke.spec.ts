@@ -79,14 +79,14 @@ test('menus lead into a drivable race on the selected track', async ({ page }) =
   });
   expect(previewPixels).toBeGreaterThan(300);
 
-  // START: countdown is showing, the HUD is populated, the player is 5th/8
-  // on the single-race grid (slot 4).
+  // START: countdown is showing, the HUD is populated, the player is 6th/8
+  // on the single-race grid (slot 5, mid-pack per M12 position targets).
   await press(page, 'ArrowDown');
   await press(page, 'ArrowDown');
   await press(page, 'ArrowDown');
   await press(page, 'Enter');
   await expect(page.locator('.hud-countdown')).toBeVisible();
-  await expect(page.locator('.hud-position')).toHaveText('5th/8');
+  await expect(page.locator('.hud-position')).toHaveText('6th/8');
   await expect(page.locator('.hud-lap')).toHaveText('Lap 1/3');
 
   const hasGame = await page.evaluate(() => Boolean(window.__game));
@@ -124,14 +124,24 @@ test('menus lead into a drivable race on the selected track', async ({ page }) =
   // The AI field is racing too (start delays are < 2.6 s after GO).
   expect(await page.evaluate(() => window.__game?.anyAiMoving ?? false)).toBe(true);
 
-  // Steering changes heading: hold right for a second, heading must drop
-  // (positive yaw = left in this frame, steer right = negative yaw rate).
+  // Steering changes heading: hold right, the heading must drop (positive
+  // yaw = left in this frame, steer right = negative yaw rate). Poll while
+  // holding instead of comparing before/after a fixed hold: under load the
+  // sim covers more track per wall-clock second, and a long right hold
+  // reaches the right barrier, whose slide realignment points the nose
+  // along the wall - on a left-curving tangent that raises the heading
+  // again. The turn itself is observable within the first few input
+  // ticks, long before any wall contact.
   const headingBefore = await page.evaluate(() => window.__game?.playerHeading ?? 0);
   await page.keyboard.down('ArrowRight');
-  await page.waitForTimeout(800);
+  let turnedRight = false;
+  for (let i = 0; i < 40 && !turnedRight; i++) {
+    await page.waitForTimeout(50);
+    const heading = await page.evaluate(() => window.__game?.playerHeading ?? 0);
+    if (heading < headingBefore - 0.05) turnedRight = true;
+  }
   await page.keyboard.up('ArrowRight');
-  const headingAfter = await page.evaluate(() => window.__game?.playerHeading ?? 0);
-  expect(headingAfter).toBeLessThan(headingBefore);
+  expect(turnedRight, 'steering right must turn the kart right').toBe(true);
 
   // Pause: the overlay shows the action list and the controls reference;
   // the resume action returns to the race.
