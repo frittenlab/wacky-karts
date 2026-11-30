@@ -3,8 +3,9 @@
 replicaCount: 2
 
 image:
-  # CI (see .github/workflows/ci.yml) builds every push and publishes to
-  # GHCR: sha-<short> on every build, latest on main, 1.2.3 / 1.2 on v* tags.
+  # CI (see .github/workflows/ci.yml) builds pushes to main, dev and v* tags
+  # and publishes to GHCR: sha-<short> on every build, latest on main,
+  # 1.2.3 / 1.2 on v* tags.
   # Empty tag = the chart appVersion; set it only to pin a different build.
   repository: ghcr.io/frittenlab/wacky-karts
   tag: ''

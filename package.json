@@ -1,7 +1,7 @@
 {
   "name": "wacky-karts",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "description": "Wacky Karts - a single-player 3D browser kart racer",
   "scripts": {
