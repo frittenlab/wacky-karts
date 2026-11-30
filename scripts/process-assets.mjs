@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
- * M15 asset pipeline: raw-assets/ -> public/assets/.
+ * M15 asset pipeline: raw-assets/ -> public/media/.
  *
  * Sources and licences: docs/ASSETS-TODO.md and ASSETS.md. Everything is
  * CC0 (Poly Haven HDRIs, ambientCG PBR textures, Kenney model kits).
  *
  * Prerequisites:
  *   - raw-assets/ populated per docs/ASSETS-TODO.md (download list).
- *   - toktx on PATH: `brew install spearce/ktx/ktx-software`
+ *   - toktx (Khronos KTX-Software 4.x) on PATH:
+ *     https://github.com/KhronosGroup/KTX-Software/releases
  *     (private tap wrapping the official Khronos pkg; see ASSETS.md).
  *   - devDependencies installed (gltf-transform, meshoptimizer).
  *
@@ -16,7 +17,7 @@
  *   node scripts/process-assets.mjs --no-textures   # skip toktx step
  *
  * The script is idempotent; intermediates live in raw-assets/.cache/
- * (gitignored). It overwrites public/assets/ unconditionally.
+ * (gitignored). It overwrites public/media/ unconditionally.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -37,7 +38,7 @@ import { MeshoptEncoder } from 'meshoptimizer';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RAW = path.join(ROOT, 'raw-assets');
 const CACHE = path.join(RAW, '.cache');
-const OUT = path.join(ROOT, 'public', 'assets');
+const OUT = path.join(ROOT, 'public', 'media');
 
 const skipTextures = process.argv.includes('--no-textures');
 

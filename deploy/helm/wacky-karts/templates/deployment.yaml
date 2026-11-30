@@ -16,6 +16,8 @@ spec:
       labels:
         {{- include "wacky-karts.selectorLabels" . | nindent 8 }}
     spec:
+      # nginx never talks to the Kubernetes API: no token in the pod.
+      automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

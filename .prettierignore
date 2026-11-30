@@ -15,4 +15,4 @@ playwright-report/
 
 # Generated asset bundle output (scripts/process-assets.mjs) - keep
 # byte-identical to what the pipeline writes.
-public/assets/
+public/media/

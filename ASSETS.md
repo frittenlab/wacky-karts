@@ -1,18 +1,18 @@
 # Asset record (M15)
 
-Every asset committed under `public/assets/` and its licence. All are
+Every asset committed under `public/media/` and its licence. All are
 CC0 / MIT-compatible; nothing is loaded from the internet at runtime.
 
 Regenerate everything from the sources with:
 
 ```sh
-npm run assets:build          # needs toktx: brew install spearce/ktx/ktx-software
+npm run assets:build          # needs toktx (KTX-Software 4.x) on PATH
 ```
 
 `raw-assets/` (gitignored) holds the original downloads; see
 `docs/ASSETS-TODO.md` for the source pages.
 
-## HDRIs — `public/assets/hdri/` (17.8 MB)
+## HDRIs — `public/media/hdri/` (17.8 MB)
 
 Poly Haven, CC0 (<https://polyhaven.com/license>). 2K Radiance HDR.
 
@@ -22,7 +22,7 @@ Poly Haven, CC0 (<https://polyhaven.com/license>). 2K Radiance HDR.
 | `dune-canyon.hdr` | Venice Sunset <https://polyhaven.com/a/venice_sunset>                               | Dune Canyon env + sky |
 | `neon-skyway.hdr` | Modern Buildings Night <https://polyhaven.com/a/modern_buildings_night>             | Neon Skyway env + sky |
 
-## PBR textures — `public/assets/textures/` (11.5 MB)
+## PBR textures — `public/media/textures/` (11.5 MB)
 
 ambientCG, CC0 (<https://ambientcg.com/about>). Each set ships
 `<name>-{color,normal,roughness}.ktx2` (1K, UASTC for color/normal,
@@ -38,7 +38,7 @@ JPG zips with toktx.
 | `concrete` | Concrete034 <https://ambientcg.com/view?id=Concrete034> | Curbs, gantries, structures  |
 | `snow`     | Snow004 <https://ambientcg.com/view?id=Snow004>         | Distant peaks, snow ambience |
 
-## Models — `public/assets/models/` (1.6 MB)
+## Models — `public/media/models/` (1.6 MB)
 
 Kenney, CC0 (<https://kenney.nl/assets>). All GLB, deduped, pruned and
 meshopt-compressed (EXT_meshopt_compression + KHR_mesh_quantization);
@@ -58,7 +58,7 @@ juniper=character-worker, zed=character-alien, bolt=character-male-b,
 rusty=character-knight. Kart mapping: classic=kart-oobi, dart=kart-oodi,
 bruiser=kart-oozi, drifter=kart-ooli.
 
-## Runtime decoder libs — `public/assets/libs/` (0.4 MB)
+## Runtime decoder libs — `public/media/libs/` (0.4 MB)
 
 Vendored from `three` 0.187.0 (MIT, `node_modules/three/examples/jsm/libs`)
 so no runtime fetch leaves the origin:
@@ -82,8 +82,11 @@ removed.
 
 ## Tooling note
 
-`toktx` is installed via the private Homebrew tap `spearce/ktx`
-(`raw-assets/tools/ktx-software.rb`), which unpacks the official
-Khronos `KTX-Software-4.4.2-Darwin-arm64.pkg` into the Homebrew prefix
-without running the system installer. homebrew-core no longer ships a
-`ktx` formula.
+Texture compression needs `toktx` from Khronos KTX-Software **4.x**
+(<https://github.com/KhronosGroup/KTX-Software/releases>; official
+installers for macOS, Linux and Windows). KTX-Software 5.0 removed
+`toktx`, so pin a 4.4.x release. Everything else comes from
+`npm ci`. `npm run assets:build -- --no-textures` rebuilds models and
+HDRIs without it. The texture step also downscales the 2K JPGs with
+`sips`, which ships with macOS; on Linux, pre-scale them to 1K (for
+example with ImageMagick) and run with the 1K files in place. See `docs/ASSETS-TODO.md` for the download list.

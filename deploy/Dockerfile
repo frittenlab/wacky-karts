@@ -26,6 +26,8 @@ COPY --from=build /app/dist/ /usr/share/nginx/html/
 # Full replacement config: port 8080, /healthz, /tmp temp paths, SPA fallback.
 # The stock conf.d/default.conf is not included, so it stays inert.
 COPY deploy/nginx.conf /etc/nginx/nginx.conf
+# Security headers, included by every location that sets add_header.
+COPY deploy/nginx-security-headers.conf /etc/nginx/security-headers.conf
 
 EXPOSE 8080
 

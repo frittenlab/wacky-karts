@@ -76,7 +76,7 @@ const SPECS: Record<SceneryKind, PropSpec> = {
 
 /**
  * GLB variant names per scenery style (Kenney Nature Kit, committed
- * under `public/assets/models/scenery/`). Instances round-robin through
+ * under `public/media/models/scenery/`). Instances round-robin through
  * the list for variety; the neon style keeps its procedural emissive
  * pylons/antennas - the glow is the theme (docs/DECISIONS.md).
  */

@@ -2,18 +2,41 @@
 
 Format: one line of context, one line of decision.
 
+## Pre-release fixes (docs/REVIEW.md)
+
+- **Context:** nginx served all of `/assets/` as `immutable` for a year, but
+  the M15 bundle (`manifest.json`, GLBs, KTX2, HDRIs) was copied from
+  `public/assets/` with stable, unhashed names into the same path.
+  **Decision:** The bundle moves to `public/media/`
+  (`CONFIG.assets.basePath: 'media'`). `/assets/` now holds only
+  content-hashed Vite output and stays immutable; `/media/` is served
+  `no-cache` with ETag revalidation and 404s instead of falling back to
+  `index.html`.
+
+- **Context:** PLAN.md §5.2 requires security headers, and nginx drops
+  inherited `add_header` directives in any location that sets its own.
+  **Decision:** The headers live in `deploy/nginx-security-headers.conf`
+  (copied to `/etc/nginx/security-headers.conf`), included at server level
+  and again in every location. `tests/deploy.test.ts` checks the config
+  statically; `deploy/check-headers.sh` (run by `make image-test`) checks
+  the live response headers with `curl -I`.
+
+- **Context:** The production build shipped a 4.7 MB source map, and the
+  chart pinned `image.tag` to the same value as `appVersion`.
+  **Decision:** `sourcemap: false`; `image.tag` defaults to empty so the
+  chart's `appVersion` decides the image; `NOTES.txt` moves into
+  `templates/` (Helm ignored it at chart root); the pod sets
+  `automountServiceAccountToken: false`.
+
 ## M15 - Graphics upgrade (assets)
 
 - **Context:** homebrew-core no longer ships a `ktx` formula, and
   KTX-Software 5.0 dropped the legacy `toktx` tools, but the plan wants
   KTX2 textures.
-  **Decision:** A private local tap (`spearce/ktx`, formula kept in
-  `/opt/homebrew/Library/Taps/spearce/homebrew-ktx`) unpacks the official
-  Khronos KTX-Software 4.4.2 Darwin-arm64 pkg into the Homebrew prefix
-  (xar + cpio payload extraction, no system installer / sudo). Homebrew's
-  install strips the provenance xattr and invalidates the Khronos
-  signature, so the formula re-signs binaries adhoc without hardened
-  runtime to keep them loadable.
+  **Decision:** Use the official Khronos KTX-Software 4.4.x release
+  installers (<https://github.com/KhronosGroup/KTX-Software/releases>)
+  and require `toktx` on `PATH`; the build script stays tool-agnostic
+  about how it got there.
 
 - **Context:** PLAN.md M15 asks for KTX2 textures and Draco/meshopt
   model compression "where the tooling allows".
@@ -1195,10 +1218,10 @@ position, totalKarts)` computes `frac = (pos-1)/(karts-1)` and draws
 
 ## M1 - Project skeleton
 
-- **Context:** PLAN.md §3 shows the repo root as `turbo-karts/`, but the work
-  lives in `~/Git/mario-game`.
-  **Decision:** Keep the directory name; the npm package and game name are
-  `turbo-karts`.
+- **Context:** PLAN.md §3 shows the repo root as `turbo-karts/`, but the
+  working directory had a different name.
+  **Decision:** Keep the directory name; the npm package and game name
+  follow `GAME_TITLE` (renamed to `wacky-karts` in M13).
 
 - **Context:** TypeScript 7.0.x is current on npm, but typescript-eslint
   8.74.0 declares peer support only for `typescript <6.1.0`.

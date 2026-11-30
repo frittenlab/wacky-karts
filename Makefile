@@ -45,6 +45,7 @@ image-test:
 	@echo
 	$(CURL) http://localhost:8080/ | grep -o '<title>[^<]*</title>' \
 		|| $(WGET) http://127.0.0.1:8080/ | grep -o '<title>[^<]*</title>'
+	sh deploy/check-headers.sh wacky-karts-smoke
 	nerdctl rm -f wacky-karts-smoke
 	nerdctl run -d --name wacky-karts-smoke -p 8080:8080 \
 		--user 1000680000:0 --read-only --tmpfs /tmp wacky-karts:dev
@@ -52,6 +53,7 @@ image-test:
 	@echo
 	$(CURL) -o /dev/null -w 'GET / (restricted-v2 sim) -> %{http_code}\n' http://localhost:8080/ \
 		|| $(WGET) http://127.0.0.1:8080/ >/dev/null
+	sh deploy/check-headers.sh wacky-karts-smoke
 	nerdctl rm -f wacky-karts-smoke
 
 hadolint:

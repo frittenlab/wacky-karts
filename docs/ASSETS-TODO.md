@@ -1,21 +1,21 @@
 # M15 asset sources (PLAN.md §7, M15)
 
-Source manifest for `public/assets/` — what was downloaded, from where,
+Source manifest for `public/media/` — what was downloaded, from where,
 and how to re-fetch it. The processed, committed assets and their
 licences are recorded in `ASSETS.md`; this file covers the **original
 downloads** in `raw-assets/` (gitignored) and the tooling.
 
 Status: **all downloaded 2026-11-29** and processed into
-`public/assets/` (31.5 MB of 60 MB budget) by
+`public/media/` (31.5 MB of 60 MB budget) by
 `npm run assets:build` (`scripts/process-assets.mjs`).
 
 ## Tools
 
-| Tool             | Install                                                                          | Notes                                                                                                                                                                             |
-| ---------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `toktx`          | `brew install spearce/ktx/ktx-software`                                          | Private local tap (`/opt/homebrew/Library/Taps/spearce/homebrew-ktx`) wrapping the official Khronos KTX-Software 4.4.2 Darwin-arm64 pkg. homebrew-core dropped its `ktx` formula. |
-| `gltf-transform` | devDependencies (`@gltf-transform/{core,extensions,functions}`, `meshoptimizer`) | Programmatic use from the build script; no global CLI needed.                                                                                                                     |
-| `sips`           | macOS builtin                                                                    | Downscaling ambientCG 2K JPGs to 1K.                                                                                                                                              |
+| Tool             | Install                                                                                   | Notes                                                                                                                                            |
+| ---------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `toktx`          | KTX-Software **4.x** release from <https://github.com/KhronosGroup/KTX-Software/releases> | Official Khronos installers (macOS `.pkg`, Linux `.deb`/`.rpm`, Windows `.exe`). Use 4.4.x: KTX-Software 5.0 removed `toktx`. Must be on `PATH`. |
+| `gltf-transform` | devDependencies (`@gltf-transform/{core,extensions,functions}`, `meshoptimizer`)          | Programmatic use from the build script; no global CLI needed.                                                                                    |
+| `sips`           | macOS builtin                                                                             | Downscaling ambientCG 2K JPGs to 1K.                                                                                                             |
 
 ## HDRIs — Poly Haven (CC0)
 

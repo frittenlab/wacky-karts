@@ -1101,13 +1101,13 @@ export const CONFIG = {
 
   /**
    * Committed asset bundle (PLAN.md §7 M15): everything under
-   * public/assets/, built by scripts/process-assets.mjs and recorded in
+   * public/media/, built by scripts/process-assets.mjs and recorded in
    * ASSETS.md. Paths are relative to the document base; the library in
    * render/assets.ts probes manifest.json and falls back to the
    * procedural graphics when any of this is missing.
    */
   assets: {
-    basePath: 'assets',
+    basePath: 'media',
     /**
      * Wheel radius of the committed Kenney car-kit karts (measured on the
      * processed GLBs). The glTF body path scales each kart so its wheels

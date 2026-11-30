@@ -42,5 +42,5 @@ Expand the release/chart name into a full resource name.
 Create the image reference.
 */}}
 {{- define "wacky-karts.image" -}}
-{{- printf "%s:%s" .Values.image.repository (default .Chart.AppVersion .Values.image.tag) }}
+{{- printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) }}
 {{- end }}

@@ -1,11 +1,11 @@
 /**
  * Runtime asset library (PLAN.md §7 M15): loads the committed bundle
- * under public/assets/ (built by scripts/process-assets.mjs, recorded in
+ * under public/media/ (built by scripts/process-assets.mjs, recorded in
  * ASSETS.md) and hands out clones to the render layer.
  *
  * Design rules:
  * - Nothing is ever fetched from outside the origin: the meshopt decoder
- *   and Basis transcoder are vendored into public/assets/libs/.
+ *   and Basis transcoder are vendored into public/media/libs/.
  * - The whole bundle is optional. `preload()` probes a generated
  *   manifest.json; when it is missing (or any subsystem fails) the
  *   getters return null and callers keep the procedural graphics. The
