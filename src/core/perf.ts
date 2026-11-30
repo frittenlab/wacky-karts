@@ -1,4 +1,4 @@
-import { CONFIG } from '../config';
+import { CONFIG } from '../config/sim';
 
 /**
  * Frame-time monitor and adaptive-resolution advisor (PLAN.md §7 M8).

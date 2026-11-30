@@ -717,7 +717,7 @@ Done when: first load transfers less than half as much as before, and the frame 
 
 - Work through **one milestone at a time**. Don't scaffold later milestones early.
 - Keep functions small and logic pure where you can (`race/`, `kart/drift.ts`, `items/items.ts`, `track/spline.ts`), so it can be tested without WebGL.
-- Keep all tuning numbers in one `src/config.ts`, never scattered magic numbers.
+- Keep all tuning numbers in the config module (`src/config/`: `sim.ts` for simulation, `render.ts` for look-only, `index.ts` composes them), never scattered magic numbers.
 - Record every non-obvious decision in `docs/DECISIONS.md` (one line of context, one line of decision).
 - If something in this plan is unclear or contradicts itself, write the question in `docs/DECISIONS.md`, pick the simplest reasonable option and keep going.
 - Never touch real clusters, kubeconfigs, registries or SSH keys.
@@ -744,4 +744,4 @@ Done when: first load transfers less than half as much as before, and the frame 
 - [x] M15 Graphics upgrade
 - [x] M16 Play-test fixes and visual polish
 - [x] M17 Test integrity
-- [ ] M18 Performance and load time
+- [x] M18 Performance and load time

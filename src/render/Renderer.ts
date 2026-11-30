@@ -1,17 +1,12 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
+import type { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import type { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import type { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { CONFIG, trackLookFor } from '../config';
 import { FpsMonitor } from '../core/perf';
 import type { AssetLibrary } from './assets';
 import type { GraphicsSettings } from './graphicsSettings';
 import { qualityPreset } from './graphicsSettings';
-import { createHeatHazePass, createRadialBlurPass } from './postFx';
 import type { TrackTheme } from '../track/TrackDef';
 
 /**
@@ -72,6 +67,12 @@ export class Renderer {
   private hazeTime = 0;
   /** True when WebGL runs on a software rasterizer (see constructor). */
   private readonly softwareGL: boolean = false;
+  /**
+   * Generation counter for async pipeline rebuilds (M18 M-25): a rebuild
+   * that loses a race against a newer call (quality flip while the
+   * post-processing chunk is still loading) aborts silently.
+   */
+  private pipelineGen = 0;
 
   constructor(container: HTMLElement, assets: AssetLibrary | null = null) {
     this.container = container;
@@ -191,15 +192,25 @@ export class Renderer {
     }
 
     this.assets?.setAnisotropy(preset.anisotropy);
-    this.buildPipeline();
+    void this.buildPipeline();
   }
 
   /**
    * (Re)build the EffectComposer chain. Called on quality changes and
    * theme changes (bloom strength differs between day and night tracks).
    * With post-processing off (Low) the composer is removed entirely.
+   *
+   * M18 M-25: the post-processing modules (EffectComposer, the passes,
+   * FXAAShader, ./postFx) arrive via dynamic import so they stay out of
+   * the boot bundle - the method is therefore async and callers fire it
+   * and forget; the dispose above still happens synchronously, so a
+   * switch to Low kills post-FX immediately. M18 M-22: a preset with
+   * msaa > 0 renders into a multisampled HDR target and skips FXAA -
+   * MSAA and FXAA never run together (High gets true MSAA, Medium keeps
+   * the cheap FXAA over a plain target).
    */
-  private buildPipeline(): void {
+  private async buildPipeline(): Promise<void> {
+    const gen = ++this.pipelineGen;
     this.composer?.dispose();
     this.composer = null;
     this.fxaaPass = null;
@@ -209,20 +220,38 @@ export class Renderer {
     const preset = this.quality;
     if (!preset.postFx) return;
 
+    const [{ EffectComposer }, { RenderPass }, { OutputPass }, postFx] = await Promise.all([
+      import('three/addons/postprocessing/EffectComposer.js'),
+      import('three/addons/postprocessing/RenderPass.js'),
+      import('three/addons/postprocessing/OutputPass.js'),
+      import('./postFx'),
+    ]);
+    const { createHeatHazePass, createRadialBlurPass } = postFx;
+    if (gen !== this.pipelineGen) return;
+
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
-    const composer = new EffectComposer(this.webgl);
+    // The composer's default HalfFloat target, optionally multisampled.
+    const target = new THREE.WebGLRenderTarget(width, height, {
+      type: THREE.HalfFloatType,
+      samples: preset.msaa,
+    });
+    const composer = new EffectComposer(this.webgl, target);
     composer.setPixelRatio(this.pixelRatio);
     composer.setSize(width, height);
     composer.addPass(new RenderPass(this.scene, this.camera));
 
     if (preset.ssao) {
+      const { GTAOPass } = await import('three/addons/postprocessing/GTAOPass.js');
+      if (gen !== this.pipelineGen) return;
       const gtao = new GTAOPass(this.scene, this.camera, width, height);
       gtao.updateGtaoMaterial({ radius: CONFIG.graphics.ssaoRadius });
       composer.addPass(gtao);
     }
 
     if (preset.bloom) {
+      const { UnrealBloomPass } = await import('three/addons/postprocessing/UnrealBloomPass.js');
+      if (gen !== this.pipelineGen) return;
       // M16: strength and threshold come from the current track look;
       // the threshold sits at/above 1.0 on night tracks so only true
       // HDR emissives (neon edges, signs) bloom, not lit surfaces.
@@ -250,10 +279,18 @@ export class Renderer {
     composer.addPass(blur);
 
     // FXAA runs on the final LDR image, so it goes after the OutputPass.
-    const fxaa = new ShaderPass(FXAAShader);
-    this.refreshFxaaResolution(fxaa, width, height);
-    this.fxaaPass = fxaa;
-    composer.addPass(fxaa);
+    // Skipped on MSAA presets (M-22 above).
+    if (!preset.msaa) {
+      const [{ ShaderPass }, { FXAAShader }] = await Promise.all([
+        import('three/addons/postprocessing/ShaderPass.js'),
+        import('three/addons/shaders/FXAAShader.js'),
+      ]);
+      if (gen !== this.pipelineGen) return;
+      const fxaa = new ShaderPass(FXAAShader);
+      this.refreshFxaaResolution(fxaa, width, height);
+      this.fxaaPass = fxaa;
+      composer.addPass(fxaa);
+    }
 
     this.composer = composer;
   }
@@ -332,7 +369,7 @@ export class Renderer {
 
     // Bloom strength and the Phase D haze pass both follow the theme;
     // track loads are rare, so just rebuild the chain.
-    if (this.quality.postFx) this.buildPipeline();
+    if (this.quality.postFx) void this.buildPipeline();
   }
 
   /**

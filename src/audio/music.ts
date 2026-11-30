@@ -10,7 +10,7 @@
  * final-lap speed-up are pure logic in sequencer.ts.
  */
 
-import { CONFIG } from '../config';
+import { CONFIG } from '../config/sim';
 import type { AudioSystem } from './system';
 import {
   DRUM_KICK,

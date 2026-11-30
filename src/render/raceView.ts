@@ -63,6 +63,8 @@ export class RaceView {
   private kartColors: readonly number[] = [];
   /** Off-road surface of the loaded track, for the debug readout (M9). */
   private surface: OffroadSurface = DECK_SURFACE;
+  /** Id of the loaded track (M18: async HDRI env application guard). */
+  private trackId: string | null = null;
   /** Seconds since view creation; drives the invulnerability blink (M9). */
   private clock = 0;
   /** Smoothed boost state (0-1) driving the Phase D radial blur. */
@@ -204,7 +206,18 @@ export class RaceView {
   /** Build and add all track meshes for a track definition. */
   loadTrack(def: TrackDef, spline: Spline, prebuiltBranches?: readonly Spline[]): void {
     this.disposeTrackVisuals();
+    this.trackId = def.id;
     this.renderer.setTheme(def.theme, def.id);
+    // M18 I-4: this track's HDRI env loads on select (the previous
+    // track's is disposed inside loadEnvironment). setTheme above ran
+    // with whatever env was resident - usually none - so re-run it once
+    // the env lands to apply the env-map lighting; skip if the player
+    // already moved on to another track.
+    void this.assets?.loadEnvironment(def.id).then((env) => {
+      if (env && this.trackId === def.id) {
+        this.renderer.setTheme(def.theme, def.id);
+      }
+    });
     this.beamMaterial.color.set(def.theme.accentColor);
     this.surface = def.offroadSurface ?? DECK_SURFACE;
     this.sceneryStyle = def.scenery ?? 'forest';

@@ -37,5 +37,30 @@ export default tseslint.config(
       },
     },
   },
+  {
+    // M-20 (config split): sim modules take tuning from config/sim only.
+    // The look half (config/render) and the composed barrel (config/index,
+    // still imported as "<path>/config") are for render/, ui/ and the
+    // bootstrap modules (main.ts, core/Game.ts, which reads
+    // CONFIG.graphics.defaultQuality).
+    files: ['src/**/*.ts'],
+    ignores: ['src/config/**', 'src/render/**', 'src/ui/**', 'src/core/Game.ts', 'src/main.ts'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              // Anchored so "../config/sim" stays allowed: group globs
+              // partial-match and would flag it too.
+              regex: '(^|/)config(/index|/render)?$',
+              message:
+                'Sim modules must import tuning from "<path>/config/sim" (M20); the render/look config is render-only.',
+            },
+          ],
+        },
+      ],
+    },
+  },
   prettier,
 );

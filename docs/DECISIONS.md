@@ -77,7 +77,10 @@ Format: one line of context, one line of decision.
   there too, but Vite's dev server rejects `import()`ing files under
   `public/` (HTTP 500, "should not be imported from source code"), so
   it moved to the `meshoptimizer` npm package and is bundled by Vite —
-  same offline guarantee, enforced by the bundler.
+  same offline guarantee, enforced by the bundler. (Superseded in M18:
+  the vendored copy is gone; three's own `new URL(…)` references are
+  emitted by Vite as same-origin hashed assets – see the M18 Basis
+  transcoder entry.)
 
 - **Context:** Headless e2e runs render through SwiftShader, where the
   Medium preset's post-processing pushed frame times from ~109 ms (M14)
@@ -1561,3 +1564,119 @@ position, totalKarts)` computes `frac = (pos-1)/(karts-1)` and draws
   dune, band 3-5), hardDriftWins 2/2/4 of 10, hardCleanWins 0
   everywhere, spreads 7.6-18.7% (>= 6%), all ram bands and finish
   checks green.
+
+## M18 - Performance and load time
+
+- **Context:** All three track HDRIs (5.7-6.5 MB each as 2K RGBE)
+  were preloaded and PMREM'd at boot even though only one track's
+  environment is ever visible; an env map only feeds blurry
+  reflections and ambient irradiance, so 2K detail is wasted on it.
+  **Decision:** the HDRIs are resampled to 1K (1.4-1.6 MB each) by
+  `scripts/shrink-hdri.mjs` — a pure-Node RGBE decoder/box-filter
+  (2x2, gamma-light)/RLE re-encoder with no three dependency,
+  idempotent, run manually when assets change; format guarded by
+  `tests/hdri-assets.test.ts` (1K bounds + valid header parse).
+  `AssetLibrary.loadEnvironment(trackId)` loads and PMREMs exactly
+  one track's env on demand, disposes the previous track's
+  PMREM/texture, and dedupes in-flight loads; `raceView.loadTrack`
+  fires it and re-runs `renderer.setTheme` when the env lands
+  (guarded by a `trackId` field so a stale load cannot re-theme a
+  newer track). RGBELoader moved behind the dynamic import with it.
+
+- **Context:** Two copies of the three.js Basis transcoder shipped:
+  one bundled from `node_modules/three` and one vendored under
+  `public/media/libs/basis/` (the M15 offline decision above).
+  **Decision:** the vendored copy is dropped entirely; KTX2Loader's
+  own `new URL(..., import.meta.url)` transcoder references are
+  emitted by Vite as same-origin hashed assets (verified in build
+  output: `basis_transcoder.js` + `.wasm` appear once in
+  `dist/assets/`), which keeps the nothing-from-the-internet rule
+  and removes the manual copy step (`buildLibs()` and
+  `CONFIG.assets.basisTranscoderPath` are gone). Supersedes the M15
+  vendoring decision.
+
+- **Context:** The main chunk was 1.05 MB (290 kB gzip) with
+  GLTFLoader, KTX2Loader, RGBELoader, meshopt and the whole
+  post-processing stack in it, though the loaders only run during
+  preload and post-FX only exists on Medium/High.
+  **Decision:** the loaders and the meshoptimizer decoder are
+  dynamic imports inside `assets.ts` (SkeletonUtils stays static:
+  synchronous API, few kB), and the post-FX stack
+  (EffectComposer/RenderPass/OutputPass/ShaderPass+FXAA/
+  GTAOPass/UnrealBloomPass/postFx) is dynamically imported in the
+  Renderer. `buildPipeline()` is therefore async and carries a
+  `pipelineGen` generation counter: a quality switch mid-build
+  invalidates the in-flight result instead of letting a stale
+  composer attach (callers fire-and-forget). `dispose()` stays
+  synchronous so dropping to Low kills post-FX immediately.
+  Main chunk: 1.05 MB -> 866 kB (234 kB gzip) with ~15 lazy chunks.
+
+- **Context:** With post-processing on, the scene rendered into a
+  non-MSAA composer target while the WebGL context was created with
+  `antialias: true`, so MSAA cost memory and FXAA did the actual
+  AA — double AA cost, single AA benefit (REVIEW M-22).
+  **Decision:** quality presets carry an explicit `msaa` field
+  (low 0 / medium 0 / high 4). High renders into a 4x-MSAA HalfFloat
+  composer target and skips FXAA — MSAA and FXAA are never active
+  together; Medium keeps FXAA on the plain target. The context keeps
+  `antialias: true` because Low direct-renders to the default
+  framebuffer and needs it. GTAOPass is unaffected (it renders its
+  own non-MSAA g-buffer).
+
+- **Context:** Scenery, barriers, edge lights, pillars, banner legs
+  and fences were each one track-wide `InstancedMesh`: one bounding
+  sphere covering the whole track, so neither the camera frustum nor
+  the player-following 90 u shadow camera could cull them and every
+  instance was drawn in both passes (REVIEW I-5). `assets.ts` also
+  set `castShadow` on every GLB mesh including the 8 skinned
+  drivers, redrawing each into every shadow pass.
+  **Decision:** new `render/instancing.ts` `chunkInstances()`
+  splits a track-wide `InstancedMesh` into Morton-sorted (x, z)
+  spatial chunks of at most `CONFIG.renderer.maxInstancesPerChunk`
+  (48) instances each — Morton order keeps each chunk's bounding
+  sphere local where a plain index split would give map-spanning
+  strips. Chunks share the source's geometry, material,
+  disposal-guard `userData` and (read-only) `instanceColor`; the
+  source mesh is consumed. Applied to scenery props, tyre/rock
+  barriers, edge lights, pillars, banner legs and fence posts/rails;
+  the swaying flora keeps its single mesh (the per-frame sway
+  animation remaps instance indices). Shadow policy: rocks and
+  banner legs stop casting (small props outside the shadow box most
+  of a lap), the skinned drivers stop casting (the kart body's
+  shadow reads fine), and far-only props (skyline, mesas, hills)
+  already never cast. The chunk count is a config knob, not a
+  per-mesh literal, so track length changes retune in one place.
+
+- **Context:** `src/config.ts` had grown to ~1 700 lines mixing
+  simulation constants with look-only sections; the boundary was
+  convention (comments like "Look data: render/ only"), per REVIEW
+  M-20.
+  **Decision:** split into `src/config/sim.ts` (30 sections:
+  tick/kart/items/ai/track/race/gp/hazards and the shared
+  track-planner sections scenery/flora/landmarks/banners/sky/
+  terrain, which track/ sim modules read) and `src/config/render.ts`
+  (8 look sections: markings/camera/renderer/graphics/particles/
+  lod/assets/debug, plus the TrackLook types and `trackLookFor`).
+  `src/config/index.ts` composes `CONFIG = { ...SIM, ...RENDER }`
+  (disjoint keys, literal types preserved through the spread), so
+  render/, ui/, `main.ts` and `core/Game.ts` (which reads
+  `CONFIG.graphics.defaultQuality`) keep importing `<path>/config`
+  unchanged. All other sim modules import `config/sim` directly,
+  enforced by `@typescript-eslint/no-restricted-imports` with an
+  anchored `regex: '(^|/)config(/index|/render)?$'` — ESLint `group`
+  globs partial-match and would also flag `config/sim`, so the
+  regex form is load-bearing, not stylistic. `performance` stays in
+  sim (core/perf.ts reads it); `player.color` is look data in a sim
+  section and stays put (the player block also carries sim fields).
+
+- **Context:** M18's done-when: "first load transfers less than
+  half as much as before". Measured on the built bundle: the old
+  first load (main JS 1.05 MB + all three 2K HDRIs ~18.7 MB at boot
+  - models/textures ~13.6 MB) was ~33.4 MB; the new first load to a
+    first race is ~16.1 MB (main JS 848 kB + one 1K HDRI ~1.6 MB +
+    the same models/textures), i.e. ~48% — and ~43% to the menu
+    before any HDRI is fetched. The frame-time half of the done-when
+    is explicitly the human's check in the plan; the code-level
+    wins it rests on are the I-5 culling/shadow cuts above, single AA
+    instead of two, and the post-FX/loader chunks leaving the main
+    parse path.

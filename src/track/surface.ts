@@ -1,4 +1,4 @@
-import { CONFIG } from '../config';
+import { CONFIG } from '../config/sim';
 import type { Vec3 } from './spline';
 import type { OffroadSurface } from './TrackDef';
 

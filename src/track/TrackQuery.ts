@@ -1,5 +1,5 @@
 import type { TrackQuery } from '../kart/Kart';
-import { CONFIG } from '../config';
+import { CONFIG } from '../config/sim';
 import { Spline } from './spline';
 import type { NearestPoint, TrackPoint } from './spline';
 import type { TrackDef } from './TrackDef';

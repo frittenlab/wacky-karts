@@ -1,4 +1,4 @@
-import { CONFIG } from '../config';
+import { CONFIG } from '../config/sim';
 import { planGantry, type GantryPlan } from './gantry';
 import { Spline } from './spline';
 import { planSolids, type SolidShape } from './solids';

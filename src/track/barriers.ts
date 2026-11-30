@@ -1,4 +1,4 @@
-import { CONFIG } from '../config';
+import { CONFIG } from '../config/sim';
 import type { Spline } from './spline';
 import type { OffroadSurface, TrackDef } from './TrackDef';
 import { tInRange, trackZones } from './TrackQuery';

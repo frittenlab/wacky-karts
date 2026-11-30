@@ -368,27 +368,11 @@ async function buildModels() {
 }
 
 // ---------------------------------------------------------------------------
-// Runtime decoder libs - vendored from three.js (MIT) so nothing is fetched
-// from the internet at runtime: the Basis transcoder for the KTX2 textures.
-// (The MeshoptDecoder ships via the meshoptimizer npm package instead and
-// is bundled by Vite - Vite's dev server rejects import()ing /public
-// files, so the decoder cannot live here.)
-// ---------------------------------------------------------------------------
-
-function buildLibs() {
-  const src = path.join(ROOT, 'node_modules', 'three', 'examples', 'jsm', 'libs');
-  const outLibs = path.join(OUT, 'libs');
-  ensureDir(outLibs);
-  ensureDir(path.join(outLibs, 'basis'));
-  for (const f of ['basis_transcoder.js', 'basis_transcoder.wasm']) {
-    fs.copyFileSync(path.join(src, 'basis', f), path.join(outLibs, 'basis', f));
-  }
-  console.log('libs   basis transcoder');
-}
-
-// ---------------------------------------------------------------------------
 // manifest.json - inventory consumed by src/render/assets.ts at runtime to
 // decide what can be loaded (and to detect that the bundle exists at all).
+// (M18 M-6: the Basis transcoder is no longer vendored here. three's
+// KTX2Loader resolves its own `new URL(...)` references, which Vite emits
+// as hashed same-origin assets - the single copy the runtime fetches.)
 // ---------------------------------------------------------------------------
 
 function buildManifest() {
@@ -415,7 +399,6 @@ async function main() {
   buildHdris();
   if (!skipTextures) buildTextures();
   await buildModels();
-  buildLibs();
   buildManifest();
 
   const mb = (n) => (n / 1024 / 1024).toFixed(1);

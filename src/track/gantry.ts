@@ -1,4 +1,4 @@
-import { CONFIG } from '../config';
+import { CONFIG } from '../config/sim';
 import type { Spline } from './spline';
 import type { TrackDef } from './TrackDef';
 import { surfaceHeightAt } from './surface';

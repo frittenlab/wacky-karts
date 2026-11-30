@@ -1,4 +1,4 @@
-import { CONFIG } from '../../config';
+import { CONFIG } from '../../config/sim';
 import type { AltRouteDef, TrackDef } from '../TrackDef';
 import { Spline } from '../spline';
 

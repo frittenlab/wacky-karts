@@ -1,4 +1,4 @@
-import { CONFIG } from '../config';
+import { CONFIG } from '../config/sim';
 
 /**
  * Fixed-timestep game loop (PLAN.md §3): simulation runs at a constant

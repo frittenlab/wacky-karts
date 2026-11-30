@@ -1,4 +1,4 @@
-import { CONFIG } from '../config';
+import { CONFIG } from '../config/sim';
 
 /** Minimal 3D vector type for logic that must not depend on three.js. */
 export interface Vec3 {

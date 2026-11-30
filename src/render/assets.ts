@@ -5,14 +5,18 @@
  *
  * Design rules:
  * - Nothing is ever fetched from outside the origin: the meshopt decoder
- *   and Basis transcoder are vendored into public/media/libs/.
+ *   is bundled from the meshoptimizer npm package and the Basis
+ *   transcoder resolves to Vite-emitted same-origin assets (M18 M-6;
+ *   three's KTX2Loader built-in URLs - no vendored public/ copy).
  * - The whole bundle is optional. `preload()` probes a generated
  *   manifest.json; when it is missing (or any subsystem fails) the
  *   getters return null and callers keep the procedural graphics. The
  *   game must stay fully playable that way (M15 gate).
  * - Loading happens once at boot, in the background, so the title screen
  *   appears immediately. `ready` flips synchronously afterwards; track
- *   builds read it and never await.
+ *   builds read it and never await. Exception (M18 I-4): HDRI
+ *   environments load per track on select (loadEnvironment) and only
+ *   the selected track's env stays resident.
  * - Templates (glTF scenes, PMREM env maps, KTX2 textures) are shared.
  *   Consumers receive clones and must mark them `userData.sharedGeometry`
  *   / `userData.sharedMaterial` if a disposer would otherwise traverse
@@ -20,11 +24,7 @@
  */
 
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
-import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { clone as cloneForAnimation } from 'three/addons/utils/SkeletonUtils.js';
-import { MeshoptDecoder } from 'meshoptimizer/decoder';
 import { CONFIG } from '../config';
 import { log } from '../core/log';
 
@@ -111,12 +111,11 @@ export class AssetLibrary {
     await Promise.all([
       this.loadModels().catch((err) => this.report('models', err)),
       this.loadTextures().catch((err) => this.report('textures', err)),
-      this.loadEnvironments().catch((err) => this.report('environments', err)),
     ]);
-    log(
-      `[assets] ready: ${this.models.size} models, ` +
-        `${this.textureSets.size} texture sets, ${this.envByTrack.size} environments`,
-    );
+    // M18 I-4: HDRI environments are NOT loaded here - each track's
+    // env loads on track select (loadEnvironment), so first load
+    // transfers one 1K .hdr instead of three 2K ones.
+    log(`[assets] ready: ${this.models.size} models, ` + `${this.textureSets.size} texture sets`);
   }
 
   private report(subsystem: string, err: unknown): void {
@@ -127,8 +126,14 @@ export class AssetLibrary {
 
   private async loadModels(): Promise<void> {
     if (!this.manifest) return;
-    // The meshopt decoder comes from the meshoptimizer npm package (MIT)
-    // and is bundled by Vite, so no CDN or /public file is involved.
+    // M18 M-25: the loaders (and the meshopt decoder from the
+    // meshoptimizer npm package, bundled by Vite - no CDN or /public
+    // file involved) arrive via dynamic import so they stay out of the
+    // boot bundle.
+    const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([
+      import('three/addons/loaders/GLTFLoader.js'),
+      import('meshoptimizer/decoder'),
+    ]);
     const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
     const jobs: Promise<void>[] = [];
     const add = (key: string, url: string) => {
@@ -136,9 +141,13 @@ export class AssetLibrary {
         loader
           .loadAsync(url)
           .then((gltf) => {
+            // M18 I-5: the skinned drivers skip shadow casting - the
+            // kart body's shadow is enough, and a casting skinned mesh
+            // is redrawn into every shadow pass.
+            const isCharacter = key.startsWith('characters/');
             gltf.scene.traverse((obj) => {
               if (obj instanceof THREE.Mesh) {
-                obj.castShadow = true;
+                obj.castShadow = !isCharacter;
                 obj.receiveShadow = true;
               }
             });
@@ -201,10 +210,12 @@ export class AssetLibrary {
 
   private async loadTextures(): Promise<void> {
     if (!this.webgl || !this.manifest) return;
+    // M18 M-25: dynamic import (boot-bundle split, see loadModels). The
+    // Basis transcoder the KTX2Loader fetches resolves to Vite-emitted
+    // same-origin assets (M-6).
+    const { KTX2Loader } = await import('three/addons/loaders/KTX2Loader.js');
     const base = CONFIG.assets.basePath;
-    const loader = new KTX2Loader()
-      .setTranscoderPath(`${base}/${CONFIG.assets.basisTranscoderPath}`)
-      .detectSupport(this.webgl);
+    const loader = new KTX2Loader().detectSupport(this.webgl);
     try {
       const jobs = CONFIG.assets.textureSets.map(async (name) => {
         const [map, normalMap, roughnessMap] = await Promise.all([
@@ -243,21 +254,53 @@ export class AssetLibrary {
 
   // --- Environments ---------------------------------------------------------
 
-  private async loadEnvironments(): Promise<void> {
-    if (!this.webgl) return;
-    const base = CONFIG.assets.basePath;
-    const loader = new RGBELoader();
-    const pmrem = new THREE.PMREMGenerator(this.webgl);
-    try {
-      for (const [trackId, file] of Object.entries(CONFIG.assets.hdriByTrack)) {
-        const equirect = await loader.loadAsync(`${base}/${file}`);
+  /** In-flight per-track environment loads (dedupes concurrent callers). */
+  private readonly envLoads = new Map<string, Promise<THREE.Texture | null>>();
+
+  /**
+   * Load and PMREM-process one track's HDRI on demand (M18 I-4): the
+   * caller is track select. At most one environment stays resident -
+   * the other tracks' are disposed - and the RGBELoader arrives via
+   * dynamic import (M18 M-25) so it is absent from the boot bundle.
+   * Resolves to null (never rejects) when the bundle or WebGL is
+   * unavailable; callers keep the procedural lighting.
+   */
+  loadEnvironment(trackId: string): Promise<THREE.Texture | null> {
+    const cached = this.envByTrack.get(trackId);
+    if (cached) return Promise.resolve(cached);
+    const inFlight = this.envLoads.get(trackId);
+    if (inFlight) return inFlight;
+    const file = CONFIG.assets.hdriByTrack[trackId as keyof typeof CONFIG.assets.hdriByTrack];
+    if (!file) return Promise.resolve(null);
+    const load = (async () => {
+      if (!this.webgl) return null;
+      const { RGBELoader } = await import('three/addons/loaders/RGBELoader.js');
+      const equirect = await new RGBELoader().loadAsync(`${CONFIG.assets.basePath}/${file}`);
+      const pmrem = new THREE.PMREMGenerator(this.webgl);
+      try {
         const env = pmrem.fromEquirectangular(equirect).texture;
         equirect.dispose();
+        for (const [id, tex] of this.envByTrack) {
+          if (id !== trackId) {
+            tex.dispose();
+            this.envByTrack.delete(id);
+          }
+        }
         this.envByTrack.set(trackId, env);
+        return env;
+      } finally {
+        pmrem.dispose();
       }
-    } finally {
-      pmrem.dispose();
-    }
+    })()
+      .catch((err) => {
+        this.report(`environment ${trackId}`, err);
+        return null;
+      })
+      .finally(() => {
+        this.envLoads.delete(trackId);
+      });
+    this.envLoads.set(trackId, load);
+    return load;
   }
 
   /** PMREM environment for a track id, or null (procedural lighting). */

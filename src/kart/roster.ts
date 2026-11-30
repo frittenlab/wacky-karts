@@ -11,7 +11,7 @@
  * spread across all 32 combinations stays within ~5%).
  */
 
-import { CONFIG, type KartBodyId, type WeightClass } from '../config';
+import { CONFIG, type KartBodyId, type WeightClass } from '../config/sim';
 import { clamp } from '../core/math';
 
 /** The four stats every kart body carries (1-5, centre 3). */

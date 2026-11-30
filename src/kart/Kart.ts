@@ -1,4 +1,4 @@
-import { CONFIG } from '../config';
+import { CONFIG } from '../config/sim';
 import { clamp, damp, lerp, lerpAngle } from '../core/math';
 import type { NearestPoint, TrackPoint } from '../track/spline';
 import type { OffroadSurface } from '../track/TrackDef';

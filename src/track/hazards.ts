@@ -1,4 +1,4 @@
-import { CONFIG } from '../config';
+import { CONFIG } from '../config/sim';
 import type { Kart, TrackQuery } from '../kart/Kart';
 import type { Spline } from './spline';
 import type { SolidShape } from './solids';

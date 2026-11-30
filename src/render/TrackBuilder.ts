@@ -15,6 +15,7 @@ import { buildLandmarks } from './landmarks';
 import { makeLogoTexture } from './logo';
 import { createTrackSurfaces, type TrackSurfaces } from './materials';
 import { buildFloraForTrack, buildSceneryForTrack } from './scenery';
+import { chunkInstances } from './instancing';
 import { buildTerrain } from './terrain';
 import { makeTerrainField } from '../track/terrain';
 import type { AssetLibrary } from './assets';
@@ -777,7 +778,7 @@ function buildRoadway(
         lights.setMatrixAt(i, dummy.matrix);
       });
       lights.instanceMatrix.needsUpdate = true;
-      group.add(lights);
+      group.add(...chunkInstances(lights));
     }
   }
 
@@ -944,7 +945,7 @@ function buildBridges(
       pillars.setMatrixAt(i, dummy.matrix);
     });
     pillars.instanceMatrix.needsUpdate = true;
-    group.add(pillars);
+    group.add(...chunkInstances(pillars));
   } else {
     pillarGeo.dispose();
     pillarMat.dispose();
@@ -1249,7 +1250,7 @@ export function buildTrack(
         }
       }
       tyres.instanceMatrix.needsUpdate = true;
-      group.add(tyres);
+      group.add(...chunkInstances(tyres));
     } else {
       const rockGeo = new THREE.DodecahedronGeometry(0.7);
       const rockMat = new THREE.MeshStandardMaterial({
@@ -1267,7 +1268,7 @@ export function buildTrack(
         rocks.setMatrixAt(i, dummy.matrix);
       });
       rocks.instanceMatrix.needsUpdate = true;
-      group.add(rocks);
+      group.add(...chunkInstances(rocks));
     }
   }
 

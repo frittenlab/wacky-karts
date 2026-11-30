@@ -1,4 +1,4 @@
-import { CONFIG } from '../config';
+import { CONFIG } from '../config/sim';
 import { Rng } from '../core/rng';
 import { Spline, type SplineSample } from './spline';
 import { farShapeReach, planFarScenery, type FarShape } from './farScenery';

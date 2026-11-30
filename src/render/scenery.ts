@@ -17,6 +17,7 @@ import {
 import type { SceneryStyle, TrackTheme } from '../track/TrackDef';
 import type { Spline } from '../track/spline';
 import type { AssetLibrary } from './assets';
+import { chunkInstances } from './instancing';
 
 /**
  * Instanced roadside scenery (PLAN.md §7 M8). The pure placement planning
@@ -253,7 +254,9 @@ export function buildScenery(
           emissiveIntensity: emissive ? (theme.night ? 1.2 : 0.6) : 0,
         });
       const mesh = new THREE.InstancedMesh(spec.geometry, material, buckets[v]!.length);
-      mesh.castShadow = true;
+      // M18 I-5: small props (rocks) skip shadow casting - they sit
+      // outside the shadow camera for most of a lap anyway.
+      mesh.castShadow = kind !== 'rock';
       // The geometry is shared across track loads (module-level); the raceView
       // disposal pass must not free it. GLB materials live in the same
       // module-level cache, so they are guarded the same way.
@@ -267,7 +270,8 @@ export function buildScenery(
         mesh.setMatrixAt(i, dummy.matrix);
       });
       mesh.instanceMatrix.needsUpdate = true;
-      group.add(mesh);
+      // M18 I-5: split track-wide instance runs into cullable chunks.
+      group.add(...chunkInstances(mesh));
     }
   }
   return group;

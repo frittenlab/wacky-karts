@@ -1,4 +1,4 @@
-import { CONFIG, type AiDifficultyPreset } from '../config';
+import { CONFIG, type AiDifficultyPreset } from '../config/sim';
 import { angleDelta, clamp, lerp } from '../core/math';
 import type { Rng } from '../core/rng';
 import type { Kart, KartController, KartInput, TrackQuery } from './Kart';

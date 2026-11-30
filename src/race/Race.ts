@@ -1,4 +1,4 @@
-import { CONFIG } from '../config';
+import { CONFIG } from '../config/sim';
 import type { Kart, KartInput, TrackQuery } from '../kart/Kart';
 import { surfaceHeightAt } from '../track/surface';
 import { LapTracker, type LapEvents } from './lapTracker';

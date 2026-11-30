@@ -10,6 +10,7 @@ import type { Spline } from '../track/spline';
 import type { TrackDef, TrackTheme } from '../track/TrackDef';
 import { makeLogoTexture } from './logo';
 import { makeCanvasTexture } from './canvasTexture';
+import { chunkInstances } from './instancing';
 import { bannerTextBox, fitFontPx, type MeasureText } from './textfit';
 
 /**
@@ -272,12 +273,12 @@ export function buildBanners(
     }
   }
 
-  // Every stand's legs in one instanced mesh (unit-height cylinders,
-  // scaled per instance).
+  // Every stand's legs in one instanced run (unit-height cylinders,
+  // scaled per instance), split into cullable chunks (M18 I-5). Small
+  // props: no shadow casting.
   if (legs.length > 0) {
     const legGeo = new THREE.CylinderGeometry(0.1, 0.14, 1, 6);
     const legMesh = new THREE.InstancedMesh(legGeo, legMat, legs.length);
-    legMesh.castShadow = true;
     const dummy = new THREE.Object3D();
     legs.forEach((leg, i) => {
       const height = Math.max(leg.topY - leg.baseY, 0.05);
@@ -288,7 +289,7 @@ export function buildBanners(
       legMesh.setMatrixAt(i, dummy.matrix);
     });
     legMesh.instanceMatrix.needsUpdate = true;
-    group.add(legMesh);
+    group.add(...chunkInstances(legMesh));
   }
 
   const update = (elapsed: number, dt: number): void => {

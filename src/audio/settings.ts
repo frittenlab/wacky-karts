@@ -8,7 +8,7 @@
  * environment (M10 tests).
  */
 
-import { CONFIG } from '../config';
+import { CONFIG } from '../config/sim';
 import { migrateStorageKey } from '../core/storageMigrate';
 
 const STORAGE_KEY = 'wacky-karts:audio-settings';

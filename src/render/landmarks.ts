@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { farmParts, planLandmarksForTrack, type LandmarkPlan } from '../track/landmarks';
+import { chunkInstances } from './instancing';
 import type { Spline } from '../track/spline';
 import type { TrackDef, TrackTheme } from '../track/TrackDef';
 
@@ -485,7 +486,7 @@ function buildFences(plan: LandmarkPlan, group: THREE.Group): void {
     postMesh.setMatrixAt(i, dummy.matrix);
   });
   postMesh.instanceMatrix.needsUpdate = true;
-  group.add(postMesh);
+  group.add(...chunkInstances(postMesh));
 
   // Rails: unit boxes stretched between same-side neighbouring posts,
   // two heights per segment.
@@ -523,6 +524,6 @@ function buildFences(plan: LandmarkPlan, group: THREE.Group): void {
       }
     });
     railMesh.instanceMatrix.needsUpdate = true;
-    group.add(railMesh);
+    group.add(...chunkInstances(railMesh));
   }
 }

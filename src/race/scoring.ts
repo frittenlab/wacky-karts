@@ -1,4 +1,4 @@
-import { CONFIG } from '../config';
+import { CONFIG } from '../config/sim';
 
 /**
  * Grand Prix scoring (PLAN.md §4.7): points per race and the standings

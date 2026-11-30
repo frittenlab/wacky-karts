@@ -1,4 +1,4 @@
-import { CONFIG } from '../config';
+import { CONFIG } from '../config/sim';
 import { Rng } from '../core/rng';
 import type { OffroadSurface, SceneryStyle } from './TrackDef';
 import type { Spline } from './spline';
