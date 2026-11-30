@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
+import { hash01, planFarScenery } from '../track/farScenery';
+import type { Spline } from '../track/spline';
 import { makeCanvasTexture } from './canvasTexture';
 import type { SceneryStyle, TrackTheme } from '../track/TrackDef';
 
@@ -28,12 +30,6 @@ export function sunDiscDirection(): { x: number; y: number; z: number } {
   return { x: o.x / len, y: o.y / len, z: o.z / len };
 }
 
-/** Deterministic pseudo-random in [0,1) from an integer (brand assets stay seed-free). */
-function hash01(i: number): number {
-  const s = Math.sin(i * 127.1 + 311.7) * 43758.5453;
-  return s - Math.floor(s);
-}
-
 export interface SkyHandles {
   /** Add to the scene; contains both the camera-following and world groups. */
   group: THREE.Group;
@@ -44,7 +40,17 @@ export interface SkyHandles {
 }
 
 /** Build the sky for one track style (browser only: uses canvas textures). */
-export function createSky(theme: TrackTheme, style: SceneryStyle): SkyHandles {
+export function createSky(
+  theme: TrackTheme,
+  style: SceneryStyle,
+  /**
+   * M16: every route spline, so the far shapes (skyline towers, mesas,
+   * hills) come from the corridor-clearing farScenery plan instead of a
+   * bare radius ring - the drive-through-buildings fix. Empty keeps a
+   * ring with no clearance (tests, previews).
+   */
+  routes: readonly Spline[] = [],
+): SkyHandles {
   const sky = CONFIG.sky;
   const disposables: Array<{ dispose: () => void }> = [];
   const track = <T extends { dispose: () => void }>(d: T): T => {
@@ -278,51 +284,48 @@ export function createSky(theme: TrackTheme, style: SceneryStyle): SkyHandles {
   // Distant terrain/city ring, per style.
   if (style === 'forest') {
     // Rolling hills: fogged cones in dark greens (instanceColor variety).
+    // M16: placements come from the farScenery plan (corridor-cleared).
     const geo = track(new THREE.ConeGeometry(0.5, 1, 6));
     const mat = track(
       new THREE.MeshStandardMaterial({ color: 0xffffff, flatShading: true, roughness: 1 }),
     );
-    const hills = new THREE.InstancedMesh(geo, mat, sky.hillCount);
+    const hills = new THREE.InstancedMesh(geo, mat, Math.max(sky.hillCount, 1));
     const base = new THREE.Color(0x2e5d33);
     const tint = new THREE.Color();
-    for (let i = 0; i < sky.hillCount; i++) {
-      const a = (i / sky.hillCount) * Math.PI * 2 + hash01(i) * 0.35;
-      const r = sky.hillRadiusMinU + hash01(i + 1) * (sky.hillRadiusMaxU - sky.hillRadiusMinU);
-      const w = sky.hillWidthMinU + hash01(i + 2) * (sky.hillWidthMaxU - sky.hillWidthMinU);
-      const h = sky.hillHeightMinU + hash01(i + 3) * (sky.hillHeightMaxU - sky.hillHeightMinU);
-      dummy.position.set(Math.sin(a) * r, h / 2 - 4, Math.cos(a) * r);
-      dummy.rotation.set(0, hash01(i + 4) * Math.PI, 0);
-      dummy.scale.set(w, h, w);
+    const plan = planFarScenery(style, routes);
+    plan.forEach((p, i) => {
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(0, p.yaw, 0);
+      dummy.scale.set(p.width, p.height, p.depth);
       dummy.updateMatrix();
       hills.setMatrixAt(i, dummy.matrix);
       tint.copy(base).offsetHSL(0, 0, (hash01(i + 5) - 0.5) * 0.12);
       hills.setColorAt(i, tint);
-    }
+    });
+    hills.count = plan.length;
     hills.instanceMatrix.needsUpdate = true;
     if (hills.instanceColor) hills.instanceColor.needsUpdate = true;
     worldGroup.add(hills);
   } else if (style === 'desert') {
-    // Mesas: flat-topped ochre cylinders, fogged.
+    // Mesas: flat-topped ochre cylinders, fogged. M16: farScenery plan.
     const geo = track(new THREE.CylinderGeometry(0.36, 0.5, 1, 7));
     const mat = track(
       new THREE.MeshStandardMaterial({ color: 0xffffff, flatShading: true, roughness: 1 }),
     );
-    const mesas = new THREE.InstancedMesh(geo, mat, sky.mesaCount);
+    const mesas = new THREE.InstancedMesh(geo, mat, Math.max(sky.mesaCount, 1));
     const base = new THREE.Color(0xb07848);
     const tint = new THREE.Color();
-    for (let i = 0; i < sky.mesaCount; i++) {
-      const a = (i / sky.mesaCount) * Math.PI * 2 + hash01(i) * 0.4;
-      const r = sky.mesaRadiusMinU + hash01(i + 1) * (sky.mesaRadiusMaxU - sky.mesaRadiusMinU);
-      const w = sky.mesaWidthMinU + hash01(i + 2) * (sky.mesaWidthMaxU - sky.mesaWidthMinU);
-      const h = sky.mesaHeightMinU + hash01(i + 3) * (sky.mesaHeightMaxU - sky.mesaHeightMinU);
-      dummy.position.set(Math.sin(a) * r, h / 2 - 2, Math.cos(a) * r);
-      dummy.rotation.set(0, hash01(i + 4) * Math.PI, 0);
-      dummy.scale.set(w, h, w);
+    const plan = planFarScenery(style, routes);
+    plan.forEach((p, i) => {
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(0, p.yaw, 0);
+      dummy.scale.set(p.width, p.height, p.depth);
       dummy.updateMatrix();
       mesas.setMatrixAt(i, dummy.matrix);
       tint.copy(base).offsetHSL(0, 0, (hash01(i + 5) - 0.5) * 0.1);
       mesas.setColorAt(i, tint);
-    }
+    });
+    mesas.count = plan.length;
     mesas.instanceMatrix.needsUpdate = true;
     if (mesas.instanceColor) mesas.instanceColor.needsUpdate = true;
     worldGroup.add(mesas);
@@ -362,21 +365,19 @@ export function createSky(theme: TrackTheme, style: SceneryStyle): SkyHandles {
         fog: false,
       }),
     );
-    const towers = new THREE.InstancedMesh(geo, mat, sky.skylineCount);
-    for (let i = 0; i < sky.skylineCount; i++) {
-      const a = (i / sky.skylineCount) * Math.PI * 2 + hash01(i) * 0.3;
-      const r =
-        sky.skylineRadiusMinU + hash01(i + 1) * (sky.skylineRadiusMaxU - sky.skylineRadiusMinU);
-      const w =
-        sky.skylineWidthMinU + hash01(i + 2) * (sky.skylineWidthMaxU - sky.skylineWidthMinU);
-      const h =
-        sky.skylineHeightMinU + hash01(i + 3) * (sky.skylineHeightMaxU - sky.skylineHeightMinU);
-      dummy.position.set(Math.sin(a) * r, h / 2 - 6, Math.cos(a) * r);
-      dummy.rotation.set(0, hash01(i + 4) * Math.PI, 0);
-      dummy.scale.set(w, h, w * (0.7 + hash01(i + 6) * 0.6));
+    const towers = new THREE.InstancedMesh(geo, mat, Math.max(sky.skylineCount, 1));
+    // M16: placements come from the farScenery plan - the ring is pushed
+    // out wherever the road reaches past it, and the shapes carry their
+    // real bounding box for the solids safety net.
+    const plan = planFarScenery(style, routes);
+    plan.forEach((p, i) => {
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(0, p.yaw, 0);
+      dummy.scale.set(p.width, p.height, p.depth);
       dummy.updateMatrix();
       towers.setMatrixAt(i, dummy.matrix);
-    }
+    });
+    towers.count = plan.length;
     towers.instanceMatrix.needsUpdate = true;
     worldGroup.add(towers);
 

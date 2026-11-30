@@ -294,10 +294,14 @@ export class Renderer {
     this.scene.environment = env;
     // The environment already contributes ambient light; dial the flat
     // fill lights back so the sum stays close to the tuned M13 look.
+    // M16 surface look: a track carrying one (Neon Skyway) overrides the
+    // environment intensity - the HDRI was lifting the dark asphalt.
     if (env) {
-      this.scene.environmentIntensity = theme.night
-        ? CONFIG.graphics.environmentIntensity.night
-        : CONFIG.graphics.environmentIntensity.day;
+      this.scene.environmentIntensity =
+        look.surface?.envMapIntensity ??
+        (theme.night
+          ? CONFIG.graphics.environmentIntensity.night
+          : CONFIG.graphics.environmentIntensity.day);
     } else {
       this.scene.environmentIntensity = 1;
     }
@@ -310,9 +314,11 @@ export class Renderer {
       this.ambient.intensity = env ? 0.35 : 0.55;
       this.ambient.color.set(0x8090c0);
       // M9: a soft accent-coloured light travels with the player so the
-      // road ahead stays readable on night tracks.
+      // road ahead stays readable on night tracks. M16 surface look: a
+      // track carrying one can dim it (Neon's was washing the road).
       this.followLight.color.set(theme.accentColor);
-      this.followLight.intensity = CONFIG.renderer.followLightIntensity;
+      this.followLight.intensity =
+        look.surface?.followLightIntensity ?? CONFIG.renderer.followLightIntensity;
       this.followLight.visible = true;
     } else {
       this.sun.intensity = 1.4;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CONFIG } from '../config';
+import { CONFIG, trackLookFor, type TrackSurfaceLook } from '../config';
 import { Spline, type SplineSample } from '../track/spline';
 import type { TrackDef, TrackTheme } from '../track/TrackDef';
 import { tInRange, trackZones, type TrackZones } from '../track/TrackQuery';
@@ -196,6 +196,11 @@ function buildRibbon(
  * track-wide crossing cuts, quads slicing a lower road's corridor at an
  * over/under (M13 fix) - physics keeps karts on their own route's walls,
  * so the cuts are purely visual.
+ *
+ * M16 surface look: `topStrip` adds a thin horizontal emissive ribbon
+ * capping the wall, built from the SAME surviving quads (so no-wall gaps
+ * and crossing cuts apply identically). Returns a group holding the face
+ * mesh and, when requested, the strip mesh (named 'wall-edge').
  */
 function buildWall(
   spline: Spline,
@@ -205,10 +210,12 @@ function buildWall(
   gaps: readonly { from: number; to: number }[],
   baseY: (s: SplineSample) => number = (s) => s.pos.y,
   blocked?: CrossingCutFn,
-): THREE.Mesh {
+  topStrip?: { material: THREE.Material; widthU: number },
+): THREE.Group {
   const n = spline.samples.length;
   const h = CONFIG.track.wallHeight;
   const positions: number[] = [];
+  const stripPositions: number[] = [];
 
   const segs = spline.closed ? n : n - 1;
   for (let i = 0; i < segs; i++) {
@@ -236,6 +243,25 @@ function buildWall(
       const y = baseY(sample);
       positions.push(x, y, z, x, y + h, z);
     }
+    if (topStrip) {
+      const hw = topStrip.widthU / 2;
+      // One strip quad per wall quad, spanning the wall line laterally
+      // at the wall top (the sample normal is the lateral direction).
+      for (const [sample, x, z] of [
+        [s, x1, z1],
+        [s2, x2, z2],
+      ] as const) {
+        const y = baseY(sample) + h;
+        stripPositions.push(
+          x + sample.normal.x * hw,
+          y,
+          z + sample.normal.z * hw,
+          x - sample.normal.x * hw,
+          y,
+          z - sample.normal.z * hw,
+        );
+      }
+    }
   }
 
   const indices: number[] = [];
@@ -249,11 +275,33 @@ function buildWall(
     indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
   }
 
+  const group = new THREE.Group();
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
-  return new THREE.Mesh(geo, material);
+  const face = new THREE.Mesh(geo, material);
+  face.name = 'wall';
+  group.add(face);
+
+  if (topStrip && stripPositions.length > 0) {
+    const stripIndices: number[] = [];
+    for (let q = 0; q < stripPositions.length / 12; q++) {
+      const a = q * 4;
+      stripIndices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+    const stripGeo = new THREE.BufferGeometry();
+    stripGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array(stripPositions), 3),
+    );
+    stripGeo.setIndex(stripIndices);
+    stripGeo.computeVertexNormals();
+    const strip = new THREE.Mesh(stripGeo, topStrip.material);
+    strip.name = 'wall-edge';
+    group.add(strip);
+  }
+  return group;
 }
 
 /**
@@ -420,6 +468,8 @@ function buildRoadway(
   others: readonly Spline[] = [],
   yEpsilon = 0,
   surfaces?: TrackSurfaces,
+  /** M16 surface look (per-track road/wall overrides); absent = theme. */
+  look?: TrackSurfaceLook,
 ): THREE.Group {
   const group = new THREE.Group();
   const half = (s: SplineSample): number => s.width / 2;
@@ -451,21 +501,21 @@ function buildRoadway(
   const roadMat =
     surfaces?.road ??
     new THREE.MeshStandardMaterial({
-      color: theme.roadColor,
-      roughness: 0.95,
+      color: look?.roadAlbedo ?? theme.roadColor,
+      roughness: look?.roadRoughness ?? 0.95,
       side: THREE.DoubleSide,
     });
-  group.add(
-    buildRibbon(
-      spline,
-      (s) => -half(s),
-      half,
-      0,
-      roadMat,
-      undefined,
-      (s, off) => surfY(s, off) + 0.01 + yEpsilon,
-    ),
+  const road = buildRibbon(
+    spline,
+    (s) => -half(s),
+    half,
+    0,
+    roadMat,
+    undefined,
+    (s, off) => surfY(s, off) + 0.01 + yEpsilon,
   );
+  road.name = 'road';
+  group.add(road);
 
   // Runoff skirt (M9): from the curb to the wall line, at exactly the
   // height kart physics drives on (surfaceHeightAt). Ground tracks get a
@@ -475,7 +525,9 @@ function buildRoadway(
   const skirtMat =
     surfaces?.skirt ??
     new THREE.MeshStandardMaterial({
-      color: surface.kind === 'ground' ? theme.groundColor : theme.roadColor,
+      // Deck shoulders follow the road look (M16): dark asphalt on
+      // Neon, the theme road colour elsewhere.
+      color: surface.kind === 'ground' ? theme.groundColor : (look?.roadAlbedo ?? theme.roadColor),
       roughness: 1,
       side: THREE.DoubleSide,
     });
@@ -564,13 +616,28 @@ function buildRoadway(
   // is cut so the branch stays drivable-looking (M11); the M13 crossing
   // cut additionally drops quads that slice a lower road's corridor, and
   // the M14 self cut does the same over the route's own lower arcs.
+  // M16 surface look: the wall face goes dark and non-emissive, lit only
+  // by a thin emissive strip capping it (the whole-face night glow read
+  // as large bright cyan sheets on Neon Skyway).
   const wallMat = new THREE.MeshStandardMaterial({
-    color: theme.wallColor,
+    color: look?.wallAlbedo ?? theme.wallColor,
     roughness: 0.9,
     side: THREE.DoubleSide,
-    emissive: theme.night ? theme.accentColor : 0x000000,
-    emissiveIntensity: theme.night ? CONFIG.markings.nightWallGlow : 0,
+    emissive: !look && theme.night ? theme.accentColor : 0x000000,
+    emissiveIntensity: !look && theme.night ? CONFIG.markings.nightWallGlow : 0,
   });
+  const wallEdge = look
+    ? {
+        material: new THREE.MeshStandardMaterial({
+          color: look.wallEdgeEmissive,
+          emissive: look.wallEdgeEmissive,
+          emissiveIntensity: look.wallEdgeIntensity,
+          roughness: 0.4,
+          side: THREE.DoubleSide,
+        }),
+        widthU: CONFIG.markings.wallEdgeStripWidthU,
+      }
+    : undefined;
   const wallBlocked: CrossingCutFn = (x, z, yLo, yHi, roadY) =>
     (onOtherRoad?.(x, z) ?? false) ||
     cuts(x, z, yLo, yHi, roadY) ||
@@ -582,8 +649,8 @@ function buildRoadway(
     zones.noWall,
     (s) => surfY(s, wallOff(s)),
     wallBlocked,
+    wallEdge,
   );
-  wallR.name = 'wall';
   group.add(wallR);
   const wallL = buildWall(
     spline,
@@ -592,8 +659,8 @@ function buildRoadway(
     zones.noWall,
     (s) => surfY(s, -wallOff(s)),
     wallBlocked,
+    wallEdge,
   );
-  wallL.name = 'wall';
   group.add(wallL);
 
   // Dashed centre line (M9 readability; glowing on night tracks). M16:
@@ -1092,7 +1159,9 @@ export function buildTrack(def: TrackDef, spline: Spline, ctx?: TrackRenderConte
   // wall and girder quads open over a lower roadway's kart corridor.
   const cuts = makeCrossingCuts(routes);
 
-  // Main roadway (banked since M11).
+  // Main roadway (banked since M11). The M16 surface look (per-track
+  // road/wall overrides) rides along for every route.
+  const surfaceLook = trackLookFor(def.id).surface;
   group.add(
     buildRoadway(
       spline,
@@ -1103,6 +1172,7 @@ export function buildTrack(def: TrackDef, spline: Spline, ctx?: TrackRenderConte
       routes.slice(1),
       0,
       surfaces,
+      surfaceLook,
     ),
   );
   routes.slice(1).forEach((branch, i) => {
@@ -1116,6 +1186,7 @@ export function buildTrack(def: TrackDef, spline: Spline, ctx?: TrackRenderConte
         routes.filter((r) => r !== branch),
         0.015,
         surfaces,
+        surfaceLook,
       ),
     );
   });

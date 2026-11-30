@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CONFIG } from '../config';
+import { CONFIG, trackLookFor } from '../config';
 import type { TrackDef } from '../track/TrackDef';
 import { DECK_SURFACE } from '../track/surface';
 import type { AssetLibrary, SurfaceTextureSet } from './assets';
@@ -133,16 +133,25 @@ export function createTrackSurfaces(
   const road = assets?.textureSet(roadSet);
   const ground = groundSet ? assets?.textureSet(groundSet) : null;
   const g = CONFIG.graphics;
+  // M16 surface look: a track carrying one (Neon Skyway) overrides the
+  // road/skirt albedo and roughness. The tint skips the white lerp: that
+  // exists to keep full-value theme colours from double-darkening against
+  // the ~50% grey textures, and a deliberately dark albedo must not be
+  // lifted back up.
+  const look = trackLookFor(def.id).surface;
+  const roadAlbedo = look?.roadAlbedo ?? theme.roadColor;
+  const roadTint = look ? new THREE.Color(roadAlbedo) : tintOf(roadAlbedo);
+  const roadRoughness = look?.roadRoughness ?? 0.95;
 
   return {
     road: road
-      ? texturedStandard(road, tintOf(theme.roadColor), 1, g.roadCrossTiles, preset, {
-          roughness: 0.95,
+      ? texturedStandard(road, roadTint, 1, g.roadCrossTiles, preset, {
+          roughness: roadRoughness,
           side: THREE.DoubleSide,
         })
       : new THREE.MeshStandardMaterial({
-          color: theme.roadColor,
-          roughness: 0.95,
+          color: roadAlbedo,
+          roughness: roadRoughness,
           side: THREE.DoubleSide,
         }),
     // Curbs keep their vertex-color stripes; the asphalt/concrete map just
@@ -168,12 +177,14 @@ export function createTrackSurfaces(
           side: THREE.DoubleSide,
         })
       : road
-        ? texturedStandard(road, tintOf(theme.roadColor), 1, 1, preset, {
+        ? texturedStandard(road, roadTint, 1, 1, preset, {
             roughness: 1,
             side: THREE.DoubleSide,
           })
         : new THREE.MeshStandardMaterial({
-            color: surface.kind === 'ground' ? theme.groundColor : theme.roadColor,
+            // Deck shoulders follow the road look (M16): the same dark
+            // asphalt on Neon, the theme road colour elsewhere.
+            color: surface.kind === 'ground' ? theme.groundColor : roadAlbedo,
             roughness: 1,
             side: THREE.DoubleSide,
           }),

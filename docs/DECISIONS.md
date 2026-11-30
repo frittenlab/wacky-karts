@@ -1304,3 +1304,56 @@ position, totalKarts)` computes `frac = (pos-1)/(karts-1)` and draws
   **Decision:** `src/core/log.ts` exports `log()`, a no-op unless
   `import.meta.env.DEV`; Vite constant-folds the branch in production
   builds (verified: no `console.info` in the built bundle).
+
+## M16 play-test fix round
+
+- **Context:** Play-test reported "drive-through buildings" on Neon
+  Skyway. First hypothesis — the M15 neon GLB scenery — was wrong:
+  `GLTF_VARIANTS` in `src/render/scenery.ts` only maps `forest`/`desert`
+  props, so the committed neon building GLBs are never referenced. The
+  real authors were the procedural far shapes in `src/render/sky.ts`:
+  skyline towers on a 250-310 u ring (Neon's road reaches 300.5 u) and
+  dune mesas on a 310-380 u ring (Dune Canyon reaches 343.7 u), placed
+  by a bare hash01 angle/radius with zero spline knowledge and no
+  collision.
+  **Decision:** New pure module `src/track/farScenery.ts`:
+  `planFarScenery(style, routes)` generates the same hash-driven
+  candidates but pushes each shape radially outward (in
+  `CONFIG.sky.farPushStepU` increments, up to `farPushMaxU`) until its
+  real bounding-box half-diagonal (`hypot(w,d)/2`, yaw-proof) clears
+  every route's corridor measured on `|lateral|` — the same projection
+  `reachableFromRoad` uses, because radial distance alone left shapes
+  the physics still considered reachable (found by the M16 test).
+  `render/sky.ts` consumes the plan for towers/mesas/hills;
+  `planSolids` adds box solids for any within-reach far shape as a
+  safety net (`farScenerySolids`, expected empty for a healthy plan).
+  `hash01` moved from sky.ts to farScenery.ts so both share one stream.
+
+- **Context:** The scenery planner is pure/headless and M12-pinned, so
+  baking per-GLB footprints into it would churn every placement.
+  **Decision:** GLB visuals are clamped to their collision circle in the
+  render layer instead: `gltfProp` scales by
+  `min(foot.height/size.y, foot.radius/(max(size.x,size.z)/2))`, so a
+  model can never poke outside the circle the planner cleared. Planner
+  placements unchanged.
+
+- **Context:** Neon Skyway's road read as pale mint and its walls as
+  large bright cyan sheets. Root causes: (a) the M15 texture path tints
+  the concrete set with `tintOf(theme.roadColor)` — theme colours tuned
+  for the flat M9 look, lerped 55% toward white; (b) night walls carried
+  a whole-face emissive (`accentColor` × `nightWallGlow`); (c) the night
+  HDRI (env 0.6) and the accent follow light lifted the asphalt further.
+  **Decision:** New optional `TrackSurfaceLook` in `TrackLook`
+  (`CONFIG.graphics.trackLook[...].surface`): per-track road/wall
+  albedo + roughness, wall-edge emissive colour/intensity,
+  `envMapIntensity` and `followLightIntensity` overrides. Neon pins
+  near-black glossy asphalt (road 0x161b26 roughness 0.35, wall
+  0x0d1119) so the pink curbs and centre dashes carry the contrast.
+  Wall faces go non-emissive; a thin emissive strip caps each wall
+  (`buildWall` now returns a group holding the face mesh named `'wall'`
+  and the strip named `'wall-edge'`, built from the same surviving
+  quads so no-wall gaps and crossing cuts apply identically).
+  `createTrackSurfaces` skips the white lerp for look-carrying tracks
+  (a deliberately dark albedo must not be lifted back up), and the
+  Renderer applies the env/follow-light overrides in `setTheme()`.
+  Tracks without a look keep exactly the M14 materials (pinned by test).

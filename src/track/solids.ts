@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import { Rng } from '../core/rng';
 import { Spline, type SplineSample } from './spline';
+import { farShapeReach, planFarScenery, type FarShape } from './farScenery';
 import { landmarkSolids, planLandmarksForTrack } from './landmarks';
 import { PROP_FOOTPRINT, planScenery, propGroundY, seedFromId } from './scenery';
 import type { TrackDef } from './TrackDef';
@@ -312,5 +313,46 @@ export function planSolids(def: TrackDef, spline: Spline): SolidShape[] {
     });
   }
 
+  // M16 far scenery (skyline towers, mesas, hills): the shared
+  // farScenery plan clears every route's corridor with the real
+  // bounding-box footprint, so by construction nothing here is within
+  // kart reach. Anything that still is (retuned radii, a new track
+  // whose road reaches past the ring) joins the solid world as a box -
+  // the drive-through-buildings fix's safety net.
+  solids.push(...farScenerySolids(planFarScenery(style, routes), routes));
+
   return solids;
+}
+
+/**
+ * Box solids for far shapes within kart reach (M16). A safety net, not
+ * the primary mechanism: planFarScenery already pushes every shape out
+ * of the corridor, so a healthy plan yields none. Heading follows the
+ * box convention of wallBoxes (atan2(x, z) of the heading axis, which
+ * for a yaw-rotated box is the local +z axis, i.e. the depth).
+ */
+export function farScenerySolids(
+  shapes: readonly FarShape[],
+  routes: readonly Spline[],
+): SolidShape[] {
+  const out: SolidShape[] = [];
+  for (const shape of shapes) {
+    const y = shape.y - shape.height / 2;
+    // Reachability probe uses the same conservative reach circle as the
+    // corridor clearance, so the two can never disagree.
+    const probe = { x: shape.x, z: shape.z, y, height: shape.height, radius: farShapeReach(shape) };
+    if (!reachableFromRoad(routes, probe)) continue;
+    out.push({
+      kind: 'box',
+      x: shape.x,
+      z: shape.z,
+      y,
+      height: shape.height,
+      heading: shape.yaw,
+      halfU: shape.depth / 2,
+      halfV: shape.width / 2,
+      avoid: true,
+    });
+  }
+  return out;
 }

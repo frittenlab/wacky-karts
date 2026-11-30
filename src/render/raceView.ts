@@ -4,7 +4,7 @@ import { clamp } from '../core/math';
 import type { Kart, KartRenderState } from '../kart/Kart';
 import type { ItemRenderState } from '../items/ItemSystem';
 import type { HazardRenderState } from '../track/hazards';
-import type { Spline } from '../track/spline';
+import { Spline } from '../track/spline';
 import type { SceneryStyle, TrackDef } from '../track/TrackDef';
 import { DECK_SURFACE, type OffroadSurface } from '../track/surface';
 import { ChaseCamera } from './ChaseCamera';
@@ -213,7 +213,15 @@ export class RaceView {
       preset: this.renderer.quality,
     });
     this.renderer.add(this.trackGroup);
-    this.sky = createSky(def.theme, def.scenery ?? 'forest');
+    // M16: every route, so the sky's far shapes (skyline towers, mesas,
+    // hills) come from the corridor-clearing farScenery plan.
+    const routes = [
+      spline,
+      ...(def.altRoutes ?? []).map(
+        (alt) => new Spline(alt.points, CONFIG.track.samplesPerSegment, false),
+      ),
+    ];
+    this.sky = createSky(def.theme, def.scenery ?? 'forest', routes);
     this.renderer.add(this.sky.group);
     this.debug?.loadTrack(spline, this.surface);
 

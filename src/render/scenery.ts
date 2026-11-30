@@ -177,7 +177,15 @@ function gltfProp(
       const box = merged.boundingBox!;
       const size = box.getSize(new THREE.Vector3());
       const foot = PROP_FOOTPRINT[kind];
-      const scale = foot.height / Math.max(size.y, 1e-6);
+      // M16 play-test fix: the scale must fit the model inside BOTH
+      // footprint axes - height (as before) and the XZ circle the
+      // planner/solids use. Height-only scaling let squat-wide models
+      // poke outside their collision circle, so karts clipped through
+      // visible geometry the planner swore was clear.
+      const scale = Math.min(
+        foot.height / Math.max(size.y, 1e-6),
+        foot.radius / Math.max(Math.max(size.x, size.z) / 2, 1e-6),
+      );
       merged.translate(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
       merged.scale(scale, scale, scale);
       // Refresh both bounds after the transforms (culling + probes).

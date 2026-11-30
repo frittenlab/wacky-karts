@@ -20,6 +20,41 @@ export interface TrackLook {
    * HDR emissives (neon edges, signs) bloom, not lit surfaces.
    */
   bloomThreshold: number;
+  /**
+   * Per-track surface look (M16 play-test fix): overrides the theme's
+   * road/wall materials and light rig. Absent on tracks that want the
+   * plain theme colours.
+   */
+  surface?: TrackSurfaceLook;
+}
+
+/**
+ * M16 play-test fix: Neon Skyway's road read as pale mint and its walls
+ * as bright cyan sheets because the theme colours were tuned for the
+ * flat M9 look (full-value albedo + whole-face wall emissive) and the
+ * M15 HDRI environment lifted them further. A surface look pins the
+ * deliberate values: near-black glossy asphalt so the neon markings
+ * carry the contrast, walls lit only by a thin emissive edge strip, and
+ * a dimmer environment/follow light so reflections stay subtle.
+ */
+export interface TrackSurfaceLook {
+  /**
+   * Road albedo override (theme.roadColor when absent). Sits below the
+   * luminance the M16 test pins (< 0.12) on purpose.
+   */
+  roadAlbedo: number;
+  /** Road roughness override; low reads as glossy (wet) asphalt. */
+  roadRoughness: number;
+  /** Wall albedo override (theme.wallColor when absent). */
+  wallAlbedo: number;
+  /** Wall top-edge emissive strip color (theme accent by convention). */
+  wallEdgeEmissive: number;
+  /** Wall strip emissive intensity; above the bloom threshold to glow. */
+  wallEdgeIntensity: number;
+  /** scene.environmentIntensity override for this track. */
+  envMapIntensity: number;
+  /** Night follow-light intensity override (CONFIG.renderer base). */
+  followLightIntensity: number;
 }
 
 /**
@@ -877,9 +912,18 @@ export const CONFIG = {
     /** Checkered start-line rows along the track. */
     startRows: 2,
     /** Emissive intensity of night-track curbs (0 = off on day tracks). */
-    nightCurbGlow: 0.55,
-    /** Emissive intensity of night-track walls. */
+    nightCurbGlow: 0.75,
+    /**
+     * Emissive intensity of night-track walls. Superseded by the
+     * TrackSurfaceLook edge strip (thin neon cap) on tracks that carry
+     * one; kept as the fallback for theme-only night tracks.
+     */
     nightWallGlow: 0.3,
+    /**
+     * Width of the wall top-edge emissive strip (u, M16 surface look):
+     * the only emissive part of a surface-look wall.
+     */
+    wallEdgeStripWidthU: 0.35,
   },
 
   /**
@@ -1006,7 +1050,23 @@ export const CONFIG = {
       default: { exposure: 1.05, bloomStrength: 0.25, bloomThreshold: 0.95 },
       'meadow-loop': { exposure: 1.0, bloomStrength: 0.2, bloomThreshold: 0.95 },
       'dune-canyon': { exposure: 1.05, bloomStrength: 0.25, bloomThreshold: 0.95 },
-      'neon-skyway': { exposure: 1.0, bloomStrength: 0.45, bloomThreshold: 1.05 },
+      'neon-skyway': {
+        exposure: 1.0,
+        bloomStrength: 0.45,
+        bloomThreshold: 1.05,
+        // M16 play-test fix: dark glossy asphalt + edge-lit walls (see
+        // TrackSurfaceLook). Albedo luminance ~0.07-0.10 by design; the
+        // pink curbs and centre dashes carry the contrast now.
+        surface: {
+          roadAlbedo: 0x161b26,
+          roadRoughness: 0.35,
+          wallAlbedo: 0x0d1119,
+          wallEdgeEmissive: 0x4dffe0,
+          wallEdgeIntensity: 1.4,
+          envMapIntensity: 0.35,
+          followLightIntensity: 120,
+        },
+      },
     } as Record<string, TrackLook>,
     /** GTAO radius/distance scale relative to world units. */
     ssaoRadius: 0.5,
@@ -1439,6 +1499,15 @@ export const CONFIG = {
     skylineCount: 46,
     skylineRadiusMinU: 250,
     skylineRadiusMaxU: 310,
+    /**
+     * M16 drive-through fix: far shapes (skyline towers, mesas, hills)
+     * that would intersect a route's corridor are pushed radially
+     * outward by this step until clear. Tracks whose road extends past
+     * the ring (Neon's outer legs, Dune's back straight) need a few
+     * steps; the loop gives up after farPushMaxU and drops the shape.
+     */
+    farPushStepU: 12,
+    farPushMaxU: 300,
     skylineHeightMinU: 30,
     skylineHeightMaxU: 140,
     skylineWidthMinU: 14,
