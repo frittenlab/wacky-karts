@@ -216,5 +216,5 @@ kubectl port-forward svc/wacky-karts 8080:8080 -n wacky-karts
 ```
 
 The OpenShift Route is validated offline against a small local schema
-(`deploy/schemas/route.openshift.io/Route_v1.json`), because the Route CRD
+(`deploy/schemas/route.openshift.io/route_v1.json`), because the Route CRD
 is not in kubeconform's public schema catalog.

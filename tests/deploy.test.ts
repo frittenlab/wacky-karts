@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -109,6 +109,13 @@ describe('Helm chart', () => {
   it('renders NOTES.txt from templates/', () => {
     expect(existsSync(join(ROOT, 'deploy/helm/wacky-karts/templates/NOTES.txt'))).toBe(true);
     expect(existsSync(join(ROOT, 'deploy/helm/wacky-karts/NOTES.txt'))).toBe(false);
+  });
+
+  it('names local kubeconform schemas in lowercase (Linux is case-sensitive)', () => {
+    // kubeconform lowercases {{.ResourceKind}}; macOS hides a mismatch.
+    expect(existsSync(join(ROOT, 'deploy/schemas/route.openshift.io/route_v1.json'))).toBe(true);
+    const names = readdirSync(join(ROOT, 'deploy/schemas/route.openshift.io'));
+    for (const name of names) expect(name).toBe(name.toLowerCase());
   });
 
   it('does not mount a service account token', () => {

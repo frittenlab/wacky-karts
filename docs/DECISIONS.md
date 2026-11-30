@@ -899,9 +899,11 @@ Format: one line of context, one line of decision.
   checked 404) has no schema for `route.openshift.io/v1`, and PLAN.md hard
   rule 4 forbids cluster access.
   **Decision:** A minimal local schema covering exactly the fields the
-  chart emits lives at `deploy/schemas/route.openshift.io/Route_v1.json`;
+  chart emits lives at `deploy/schemas/route.openshift.io/route_v1.json`;
   `make validate` passes it as the first `-schema-location`, falling back
-  to `default` for core types.
+  to `default` for core types. The file name is lowercase because
+  kubeconform lowercases `{{.ResourceKind}}`; macOS's case-insensitive
+  filesystem hid a `Route_v1.json` name that failed on Linux CI (v1.0.0).
 
 - **Context:** `make validate` with default values never renders the
   Ingress, Route or HPA, so their schemas would go unchecked.
