@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { simTimeout } from './simTimeout';
 import { CONFIG } from '../src/config';
 import { angleDelta, clamp } from '../src/core/math';
 import { Rng } from '../src/core/rng';
@@ -205,7 +206,7 @@ describe('M12: difficulty spread and reference autopilot', () => {
   for (const [trackIdx, def] of TRACKS.entries()) {
     it(
       `${def.name}: clean autopilot lands on target, drift autopilot can win, field separates`,
-      { timeout: 600_000 },
+      { timeout: simTimeout(600_000) },
       () => {
         const base = 0x12ec0 + trackIdx * 0x100;
         // Easy/Normal positions are checked over several seeds (median):

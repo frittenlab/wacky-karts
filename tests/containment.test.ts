@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { simTimeout } from './simTimeout';
 import { CONFIG } from '../src/config';
 import { Rng } from '../src/core/rng';
 import { AIController } from '../src/kart/AIController';
@@ -392,54 +393,58 @@ describe('M9 containment (PLAN.md §7)', () => {
         }
       });
 
-      it('runs a full AI race with zero containment violations', { timeout: 120_000 }, () => {
-        const names = ['Sim', ...CONFIG.ai.roster.map((r) => r.name)];
-        const karts = names.map((name, id) => new Kart({ id, name }));
-        for (let slot = 0; slot < karts.length; slot++) {
-          const grid = spline.gridPosition(slot, karts.length);
-          karts[slot]!.resetTo(
-            grid.x,
-            grid.y,
-            grid.z,
-            grid.heading,
-            spline.nearest(grid.x, grid.z).index,
+      it(
+        'runs a full AI race with zero containment violations',
+        { timeout: simTimeout(120_000) },
+        () => {
+          const names = ['Sim', ...CONFIG.ai.roster.map((r) => r.name)];
+          const karts = names.map((name, id) => new Kart({ id, name }));
+          for (let slot = 0; slot < karts.length; slot++) {
+            const grid = spline.gridPosition(slot, karts.length);
+            karts[slot]!.resetTo(
+              grid.x,
+              grid.y,
+              grid.z,
+              grid.heading,
+              spline.nearest(grid.x, grid.z).index,
+            );
+          }
+          const race = new Race(
+            karts,
+            def.laps,
+            karts.map((k) => spline.nearest(k.x, k.z).t),
           );
-        }
-        const race = new Race(
-          karts,
-          def.laps,
-          karts.map((k) => spline.nearest(k.x, k.z).t),
-        );
-        const rng = new Rng(0x5eed + def.id.length);
-        const controllers = karts.map(
-          (kart) =>
-            new AIController({
-              kart,
-              track,
-              rng,
-              difficulty: 'hard',
-              playerProgress: () => race.stateOf(karts[0]!).tracker.progress,
-              ownProgress: () => race.stateOf(kart).tracker.progress,
-            }),
-        );
-        const items = new ItemSystem(def.itemBoxRows, spline, new Rng(77));
-        // §4.4 lap times rise with difficulty (~50/60/70 s); budget
-        // per-lap time plus countdown and traffic slack.
-        const maxTicks = (def.laps * 95 + 60) * CONFIG.tickRateHz;
-        let ticks = 0;
-        while (race.phase !== 'finished' && ticks < maxTicks) {
-          const inputs = controllers.map((c) => c.update(DT));
-          race.update(DT, karts, inputs, track);
-          const positions = new Map(
-            race.standings(karts).map((row) => [row.kart.id, row.position]),
+          const rng = new Rng(0x5eed + def.id.length);
+          const controllers = karts.map(
+            (kart) =>
+              new AIController({
+                kart,
+                track,
+                rng,
+                difficulty: 'hard',
+                playerProgress: () => race.stateOf(karts[0]!).tracker.progress,
+                ownProgress: () => race.stateOf(kart).tracker.progress,
+              }),
           );
-          items.update(DT, karts, inputs, track, positions);
-          ticks++;
-        }
-        expect(race.phase, 'AI race did not finish').toBe('finished');
-        expect(race.containmentEscapes, 'wall escapes during AI race').toBe(0);
-        expect(race.containmentSurfaceErrors, 'wheels off the surface during AI race').toBe(0);
-      });
+          const items = new ItemSystem(def.itemBoxRows, spline, new Rng(77));
+          // §4.4 lap times rise with difficulty (~50/60/70 s); budget
+          // per-lap time plus countdown and traffic slack.
+          const maxTicks = (def.laps * 95 + 60) * CONFIG.tickRateHz;
+          let ticks = 0;
+          while (race.phase !== 'finished' && ticks < maxTicks) {
+            const inputs = controllers.map((c) => c.update(DT));
+            race.update(DT, karts, inputs, track);
+            const positions = new Map(
+              race.standings(karts).map((row) => [row.kart.id, row.position]),
+            );
+            items.update(DT, karts, inputs, track, positions);
+            ticks++;
+          }
+          expect(race.phase, 'AI race did not finish').toBe('finished');
+          expect(race.containmentEscapes, 'wall escapes during AI race').toBe(0);
+          expect(race.containmentSurfaceErrors, 'wheels off the surface during AI race').toBe(0);
+        },
+      );
     });
   }
 

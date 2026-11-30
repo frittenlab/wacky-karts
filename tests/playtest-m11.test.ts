@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { simTimeout } from './simTimeout';
 import { CONFIG } from '../src/config';
 import { Kart } from '../src/kart/Kart';
 import { gantryObstacles, planGantry } from '../src/track/gantry';
@@ -345,64 +346,68 @@ describe('M11 play-test: wall hits deflect and slide (§4.2)', () => {
 
 describe('M11 play-test: solid structures collide', () => {
   for (const def of TRACKS) {
-    it(`grinding the wall line on ${def.id} never enters any solid`, { timeout: 60_000 }, () => {
-      const { track, hazards, solids } = simFor(def);
-      for (let ri = 0; ri < track.routeInfos.length; ri++) {
-        const route = track.routeInfos[ri]!.spline;
-        for (let i = 0; i < route.samples.length; i += 15) {
-          const s = route.samples[i]!;
-          for (const side of [-1, 1]) {
-            // Spawn just inside the wall line, pulled further in when a
-            // solid stands inside it (tunnel walls), and press outward.
-            let lat = side * (boundaryOf(s.width) - 0.5);
-            let guard = 0;
-            while (
-              guard++ < 24 &&
-              insideAnySolid(
-                solids,
+    it(
+      `grinding the wall line on ${def.id} never enters any solid`,
+      { timeout: simTimeout(60_000) },
+      () => {
+        const { track, hazards, solids } = simFor(def);
+        for (let ri = 0; ri < track.routeInfos.length; ri++) {
+          const route = track.routeInfos[ri]!.spline;
+          for (let i = 0; i < route.samples.length; i += 15) {
+            const s = route.samples[i]!;
+            for (const side of [-1, 1]) {
+              // Spawn just inside the wall line, pulled further in when a
+              // solid stands inside it (tunnel walls), and press outward.
+              let lat = side * (boundaryOf(s.width) - 0.5);
+              let guard = 0;
+              while (
+                guard++ < 24 &&
+                insideAnySolid(
+                  solids,
+                  s.pos.x + s.normal.x * lat,
+                  s.pos.z + s.normal.z * lat,
+                  s.pos.y,
+                )
+              ) {
+                lat -= side * 0.5;
+              }
+              if (
+                insideAnySolid(
+                  solids,
+                  s.pos.x + s.normal.x * lat,
+                  s.pos.z + s.normal.z * lat,
+                  s.pos.y,
+                )
+              ) {
+                continue;
+              }
+              const kart = new Kart({ id: 0, name: 'probe' });
+              kart.resetTo(
                 s.pos.x + s.normal.x * lat,
-                s.pos.z + s.normal.z * lat,
                 s.pos.y,
-              )
-            ) {
-              lat -= side * 0.5;
-            }
-            if (
-              insideAnySolid(
-                solids,
-                s.pos.x + s.normal.x * lat,
                 s.pos.z + s.normal.z * lat,
-                s.pos.y,
-              )
-            ) {
-              continue;
-            }
-            const kart = new Kart({ id: 0, name: 'probe' });
-            kart.resetTo(
-              s.pos.x + s.normal.x * lat,
-              s.pos.y,
-              s.pos.z + s.normal.z * lat,
-              Math.atan2(s.tangent.x, s.tangent.z),
-            );
-            kart.speed = CONFIG.kart.maxSpeed * 0.5;
-            const input = { throttle: 1, steer: 0.5 * -side, drift: false, useItem: false };
-            for (let tick = 0; tick < 2.5 * CONFIG.tickRateHz; tick++) {
-              kart.update(DT, input, track);
-              hazards.update(DT, [kart], track);
-              if (kart.falling || kart.respawning) continue;
-              for (const solid of solids) {
-                const d = solidDist(kart.x, kart.z, kart.y, solid);
-                if (d === null) continue;
-                expect(
-                  d,
-                  `sample ${i} side ${side} tick ${tick}: inside ${solid.kind} at (${solid.x.toFixed(1)},${solid.z.toFixed(1)})`,
-                ).toBeGreaterThanOrEqual(-0.05);
+                Math.atan2(s.tangent.x, s.tangent.z),
+              );
+              kart.speed = CONFIG.kart.maxSpeed * 0.5;
+              const input = { throttle: 1, steer: 0.5 * -side, drift: false, useItem: false };
+              for (let tick = 0; tick < 2.5 * CONFIG.tickRateHz; tick++) {
+                kart.update(DT, input, track);
+                hazards.update(DT, [kart], track);
+                if (kart.falling || kart.respawning) continue;
+                for (const solid of solids) {
+                  const d = solidDist(kart.x, kart.z, kart.y, solid);
+                  if (d === null) continue;
+                  expect(
+                    d,
+                    `sample ${i} side ${side} tick ${tick}: inside ${solid.kind} at (${solid.x.toFixed(1)},${solid.z.toFixed(1)})`,
+                  ).toBeGreaterThanOrEqual(-0.05);
+                }
               }
             }
           }
         }
-      }
-    });
+      },
+    );
   }
 
   it('ramp flanks block a slow grounded kart exactly at their surface', () => {

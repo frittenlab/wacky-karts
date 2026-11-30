@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { simTimeout } from './simTimeout';
 import { CONFIG } from '../src/config';
 import { Rng } from '../src/core/rng';
 import { AIController, type AiDifficulty } from '../src/kart/AIController';
@@ -129,7 +130,7 @@ describe('AI field simulation (M8 tuning)', () => {
   for (const def of TRACKS) {
     it(
       `${def.name}: completes on every difficulty with a difficulty spread`,
-      { timeout: 240_000 },
+      { timeout: simTimeout(240_000) },
       () => {
         const seed = 0x5eed + def.id.length;
         const summaries = DIFFICULTIES.map((d) => simulate(def, d, seed));

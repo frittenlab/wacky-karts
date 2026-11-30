@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { simTimeout } from './simTimeout';
 import { CONFIG } from '../src/config';
 import { Rng } from '../src/core/rng';
 import { AIController } from '../src/kart/AIController';
@@ -258,7 +259,7 @@ describe('M11: rebuilt tracks (PLAN.md §4.4)', () => {
 
       it(
         'finishes an AI-only race with all karts in the §4.4 lap-time range',
-        { timeout: 120_000 },
+        { timeout: simTimeout(120_000) },
         () => {
           const s = simulate(def, 0x5eed + def.id.length);
           console.info(

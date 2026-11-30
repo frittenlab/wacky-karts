@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { simTimeout } from './simTimeout';
 import { CONFIG } from '../src/config';
 import { Rng } from '../src/core/rng';
 import { AIController } from '../src/kart/AIController';
@@ -81,30 +82,34 @@ function timeTrial(def: TrackDef, stats: ResolvedStats): number {
 describe('M14 balance: lap-time spread across all 32 combinations', () => {
   for (const def of TRACKS) {
     // 32 headless time trials per track: ~25 s worst case.
-    it(`keeps the spread within ${MAX_SPREAD * 100}% on ${def.id}`, { timeout: 120_000 }, () => {
-      const laps: { combo: string; lap: number }[] = [];
-      for (const character of CHARACTERS) {
-        for (const body of KART_BODIES) {
-          laps.push({
-            combo: `${character.name}+${body.name}`,
-            lap: timeTrial(def, characterStats(character, body.id)),
-          });
+    it(
+      `keeps the spread within ${MAX_SPREAD * 100}% on ${def.id}`,
+      { timeout: simTimeout(120_000) },
+      () => {
+        const laps: { combo: string; lap: number }[] = [];
+        for (const character of CHARACTERS) {
+          for (const body of KART_BODIES) {
+            laps.push({
+              combo: `${character.name}+${body.name}`,
+              lap: timeTrial(def, characterStats(character, body.id)),
+            });
+          }
         }
-      }
-      laps.sort((a, b) => a.lap - b.lap);
-      const best = laps[0]!;
-      const worst = laps[laps.length - 1]!;
-      const spread = (worst.lap - best.lap) / best.lap;
-      // Diagnostics (visible with --silent=false): the full ranking.
-      console.info(
-        `[m14-balance] ${def.id}: best ${best.combo} ${best.lap.toFixed(2)}s, ` +
-          `worst ${worst.combo} ${worst.lap.toFixed(2)}s, spread ${(spread * 100).toFixed(2)}%`,
-      );
-      console.info(
-        `[m14-balance] ${def.id} ranking: ` +
-          laps.map((l) => `${l.combo} ${l.lap.toFixed(2)}`).join(' | '),
-      );
-      expect(spread).toBeLessThanOrEqual(MAX_SPREAD);
-    });
+        laps.sort((a, b) => a.lap - b.lap);
+        const best = laps[0]!;
+        const worst = laps[laps.length - 1]!;
+        const spread = (worst.lap - best.lap) / best.lap;
+        // Diagnostics (visible with --silent=false): the full ranking.
+        console.info(
+          `[m14-balance] ${def.id}: best ${best.combo} ${best.lap.toFixed(2)}s, ` +
+            `worst ${worst.combo} ${worst.lap.toFixed(2)}s, spread ${(spread * 100).toFixed(2)}%`,
+        );
+        console.info(
+          `[m14-balance] ${def.id} ranking: ` +
+            laps.map((l) => `${l.combo} ${l.lap.toFixed(2)}`).join(' | '),
+        );
+        expect(spread).toBeLessThanOrEqual(MAX_SPREAD);
+      },
+    );
   }
 });
