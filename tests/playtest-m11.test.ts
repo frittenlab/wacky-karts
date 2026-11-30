@@ -2,16 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { simTimeout } from './simTimeout';
 import { CONFIG } from '../src/config';
 import { Kart } from '../src/kart/Kart';
-import { gantryObstacles, planGantry } from '../src/track/gantry';
-import { HazardSystem } from '../src/track/hazards';
+import { RaceSim } from '../src/race/RaceSim';
+import type { HazardSystem } from '../src/track/hazards';
 import { Spline } from '../src/track/spline';
-import { planSolids, type SolidShape } from '../src/track/solids';
+import { type SolidShape } from '../src/track/solids';
 import { SplineTrackQuery } from '../src/track/TrackQuery';
 import type { TrackDef } from '../src/track/TrackDef';
 import { duneCanyon } from '../src/track/tracks/duneCanyon';
 import { meadowLoop } from '../src/track/tracks/meadowLoop';
 import { neonSkyway } from '../src/track/tracks/neonSkyway';
-import { testOval } from '../src/track/tracks/testOval';
+import { testOval } from './fixtures/testOval';
 
 /**
  * M11 play-test fixes (PLAN.md §7, M11):
@@ -32,7 +32,7 @@ const DT = 1 / CONFIG.tickRateHz;
 const THROTTLE = { throttle: 1, steer: 0, drift: false, useItem: false };
 const COAST = { throttle: 0, steer: 0, drift: false, useItem: false };
 /** Observer-side wall overshoot tolerance (see containment.test.ts). */
-const WALL_TOL = 0.75;
+const WALL_TOL = CONFIG.track.wallToleranceU;
 const KART_R = CONFIG.collision.radius;
 /** All three M11 layouts. */
 const TRACKS = [meadowLoop, duneCanyon, neonSkyway];
@@ -51,13 +51,20 @@ interface Sim {
   solids: readonly SolidShape[];
 }
 
-/** Build the full simulation stack exactly like Game.beginRace (§4.9). */
+/**
+ * The shared simulation stack (M17 I-2): the same RaceSim construction
+ * the Game and every simulation test use, with no karts registered -
+ * the drives below are input-driven probes that call kart.update and
+ * hazards.update themselves.
+ */
 function simFor(def: TrackDef): Sim {
-  const spline = new Spline(def.points);
-  const track = new SplineTrackQuery(def, spline);
-  const solids = planSolids(def, spline);
-  const hazards = new HazardSystem(def, spline, gantryObstacles(planGantry(def, spline)), solids);
-  return { track, spline, hazards, solids };
+  const sim = new RaceSim(def, [], { items: false });
+  return {
+    track: sim.track,
+    spline: sim.layout.spline,
+    hazards: sim.hazards,
+    solids: sim.layout.solids,
+  };
 }
 
 type Box = Extract<SolidShape, { kind: 'box' }>;

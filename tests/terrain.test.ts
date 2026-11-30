@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CONFIG } from '../src/config';
 import { makeTerrainField } from '../src/track/terrain';
 import { Spline } from '../src/track/spline';
-import { testOval } from '../src/track/tracks/testOval';
+import { testOval } from './fixtures/testOval';
 
 /**
  * Heightmap terrain planner (PLAN.md §7 M15). The mesh half is rendering

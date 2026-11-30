@@ -5,11 +5,8 @@ import { angleDelta, clamp } from '../src/core/math';
 import { Rng } from '../src/core/rng';
 import { AIController, type AiDifficulty } from '../src/kart/AIController';
 import { Kart, type TrackQuery } from '../src/kart/Kart';
-import { ItemSystem } from '../src/items/ItemSystem';
-import { Race } from '../src/race/Race';
-import { gantryObstacles, planGantry } from '../src/track/gantry';
-import { HazardSystem } from '../src/track/hazards';
-import { planSolids } from '../src/track/solids';
+import { RaceSim } from '../src/race/RaceSim';
+import { buildTrackLayout } from '../src/track/layout';
 import type { TrackDef } from '../src/track/TrackDef';
 import { Spline, type SplineControlPoint } from '../src/track/spline';
 import { SplineTrackQuery } from '../src/track/TrackQuery';
@@ -18,11 +15,12 @@ import { TRACKS } from '../src/track/tracks/index';
 /**
  * M12 test suite (PLAN.md §7, M12): the game runs ~10% faster with clearly
  * separated difficulties and aggressive AI opponents. Runs seeded
- * mixed-field races - the reference kart (fixed 1.0 speed, clean line) in
+ * mixed-field races - the reference kart (fixed reference speed, clean
+ * line) in
  * the player's grid slot against 7 difficulty-scaled AI - on every track
  * and difficulty, plus a scripted overtake for the blocking check. All
- * races are headless and deterministic (same wiring as Game.raceTick:
- * controllers -> race -> items -> hazards).
+ * races are headless and deterministic, stepped through the shared
+ * RaceSim (M17 I-2): the same tick order the shipped game runs.
  */
 
 const DT = 1 / CONFIG.tickRateHz;
@@ -71,14 +69,8 @@ function simulateRace(
   seed: number,
   reference: { drift: boolean; items: boolean },
 ): RaceResult {
-  const spline = new Spline(def.points);
-  const track = new SplineTrackQuery(def, spline);
-  const hazards = new HazardSystem(
-    def,
-    spline,
-    gantryObstacles(planGantry(def, spline)),
-    planSolids(def, spline),
-  );
+  const layout = buildTrackLayout(def);
+  const spline = layout.spline;
 
   const names = ['Player', ...CONFIG.ai.roster.map((r) => r.name)];
   const karts = names.map((name, id) => new Kart({ id, name }));
@@ -91,15 +83,14 @@ function simulateRace(
     kart.resetTo(grid.x, grid.y, grid.z, grid.heading);
   }
 
-  const race = new Race(
-    karts,
-    def.laps,
-    karts.map((k) => spline.nearest(k.x, k.z).t),
-  );
+  const sim = new RaceSim(def, karts, { layout, itemSeed: seed + 1 });
+  const track = sim.track;
+  const race = sim.race;
+  const hazards = sim.hazards;
+  const items = sim.items!;
   const rng = new Rng(seed);
   const ramClaims = new Map<number, { by: number; at: number }>();
   const rivals = (): readonly Kart[] => karts;
-  const items = new ItemSystem(def.itemBoxRows, spline, new Rng(seed + 1));
   const refProgress = (): number => race.stateOf(karts[0]!).tracker.progress;
   const make = (kart: Kart, isReference: boolean): AIController =>
     new AIController({
@@ -134,10 +125,7 @@ function simulateRace(
   let prevGates: { x: number; z: number; active: boolean }[] = [];
   while (race.phase !== 'finished' && ticks < maxTicks) {
     const inputs = controllers.map((c) => c.update(DT));
-    race.update(DT, karts, inputs, track);
-    const positions = new Map(race.standings(karts).map((row) => [row.kart.id, row.position]));
-    items.update(DT, karts, inputs, track, positions);
-    hazards.update(DT, karts, track);
+    sim.step(DT, karts, inputs);
     const ref = karts[0]!;
     if (ref.spinning && !wasSpinning) {
       refSpins++;

@@ -6,7 +6,7 @@ import { tInRange, trackZones, type TrackZones } from '../track/TrackQuery';
 import { DECK_SURFACE, surfaceHeightAt, type OffroadSurface } from '../track/surface';
 import { barrierKindFor, planBarriers } from '../track/barriers';
 import { makeCrossingCuts, makeSelfCuts, type CrossingCutFn } from '../track/crossings';
-import { planGantry } from '../track/gantry';
+import { planGantry, type GantryPlan } from '../track/gantry';
 import { propGroundY } from '../track/scenery';
 import { planPillars } from '../track/solids';
 import { buildBanners } from './banners';
@@ -814,12 +814,7 @@ function makeCheckerTexture(dark: number): THREE.CanvasTexture {
  * along the road normal and a banner hanging from it. M15 Phase D: the
  * travel-facing crossbar sides carry a checkered flag.
  */
-function buildGantry(
-  def: Pick<TrackDef, 'offroadSurface'>,
-  spline: Spline,
-  theme: TrackTheme,
-): THREE.Group {
-  const plan = planGantry(def, spline);
+function buildGantry(plan: GantryPlan, theme: TrackTheme): THREE.Group {
   const group = new THREE.Group();
   const g = CONFIG.gantry;
 
@@ -1099,7 +1094,19 @@ function buildTunnels(
   return group;
 }
 
-export function buildTrack(def: TrackDef, spline: Spline, ctx?: TrackRenderContext): THREE.Group {
+export function buildTrack(
+  def: TrackDef,
+  spline: Spline,
+  ctx?: TrackRenderContext,
+  /**
+   * Prebuilt branch splines and gantry plan from the shared TrackLayout
+   * (M19): pass the same objects physics and the hazard planner use, so
+   * sim and render can never drift apart. Both default to deriving from
+   * the def.
+   */
+  prebuiltBranches?: readonly Spline[],
+  gantryPlan?: GantryPlan,
+): THREE.Group {
   const group = new THREE.Group();
   const theme = def.theme;
   const surface: OffroadSurface = def.offroadSurface ?? DECK_SURFACE;
@@ -1122,11 +1129,18 @@ export function buildTrack(def: TrackDef, spline: Spline, ctx?: TrackRenderConte
   // same roadway builder. Each route's walls are cut where another route's
   // road crosses them, so fork entrances stay visually open; branches sit
   // a hair above the main road at the seams so the overlap never z-fights.
-  const routes: Spline[] = [spline];
   const branchDefs = def.altRoutes ?? [];
-  for (const alt of branchDefs) {
-    routes.push(new Spline(alt.points, CONFIG.track.samplesPerSegment, false));
+  if (prebuiltBranches && prebuiltBranches.length !== branchDefs.length) {
+    throw new Error(
+      `buildTrack: ${prebuiltBranches.length} prebuilt branches for ` +
+        `${branchDefs.length} alt routes`,
+    );
   }
+  const routes: Spline[] = [spline];
+  routes.push(
+    ...(prebuiltBranches ??
+      branchDefs.map((alt) => new Spline(alt.points, CONFIG.track.samplesPerSegment, false))),
+  );
 
   // M15 terrain: flat within every route's prop band, hills beyond. When
   // it builds, it replaces the flat ground plane entirely.
@@ -1257,8 +1271,10 @@ export function buildTrack(def: TrackDef, spline: Spline, ctx?: TrackRenderConte
     }
   }
 
-  // Start/finish gantry over the start line (M11 §4.4).
-  group.add(buildGantry(def, spline, theme));
+  // Start/finish gantry over the start line (M11 §4.4). The plan comes
+  // from the shared TrackLayout when given (M19) - the same object whose
+  // posts collide via the hazard system.
+  group.add(buildGantry(gantryPlan ?? planGantry(def, spline), theme));
 
   // Start line: a checkered grid across the road at t=0 (M9).
   group.add(

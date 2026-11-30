@@ -743,5 +743,5 @@ Done when: first load transfers less than half as much as before, and the frame 
 - [x] M14 Characters and karts
 - [x] M15 Graphics upgrade
 - [x] M16 Play-test fixes and visual polish
-- [ ] M17 Test integrity
+- [x] M17 Test integrity
 - [ ] M18 Performance and load time

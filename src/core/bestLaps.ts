@@ -58,8 +58,3 @@ export function saveBestLap(trackId: string, lapSec: number): boolean {
     return false;
   }
 }
-
-/** Best lap for one track, or null when none is recorded. */
-export function bestLapOf(trackId: string): number | null {
-  return loadBestLaps()[trackId] ?? null;
-}

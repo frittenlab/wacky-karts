@@ -88,11 +88,6 @@ export const PLAYER_CHARACTER: CharacterDef = {
 /** All 8 characters in select-screen order (roster, then custom). */
 export const CHARACTERS: readonly CharacterDef[] = [...AI_CHARACTERS, PLAYER_CHARACTER];
 
-/** Character by id (exact match; null when unknown). */
-export function characterById(id: string): CharacterDef | null {
-  return CHARACTERS.find((c) => c.id === id) ?? null;
-}
-
 /** Kart body by id (exact match; null when unknown). */
 export function kartBodyById(id: KartBodyId): KartBodyDef | null {
   return KART_BODIES.find((k) => k.id === id) ?? null;

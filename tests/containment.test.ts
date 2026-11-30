@@ -6,14 +6,17 @@ import { AIController } from '../src/kart/AIController';
 import { Kart } from '../src/kart/Kart';
 import { ItemSystem } from '../src/items/ItemSystem';
 import { Race } from '../src/race/Race';
+import { RaceSim } from '../src/race/RaceSim';
 import { barrierKindFor, planBarriers } from '../src/track/barriers';
 import { makeSelfCuts } from '../src/track/crossings';
+import { buildTrackLayout } from '../src/track/layout';
 import { Spline } from '../src/track/spline';
 import { DECK_SURFACE, surfaceHeightAt } from '../src/track/surface';
-import { SplineTrackQuery, tInRange } from '../src/track/TrackQuery';
+import { SplineTrackQuery, tInRange, type RoutedNearest } from '../src/track/TrackQuery';
 import type { TrackDef } from '../src/track/TrackDef';
+import { duneCanyon } from '../src/track/tracks/duneCanyon';
 import { TRACKS } from '../src/track/tracks/index';
-import { testOval } from '../src/track/tracks/testOval';
+import { testOval } from './fixtures/testOval';
 
 /**
  * Track containment (PLAN.md §7 M9): walls hold at every speed and angle,
@@ -32,9 +35,10 @@ const COAST = { throttle: 0, steer: 0, drift: false, useItem: false };
  * queries: the clamp pins the kart exactly on the wall line of the sample
  * that clamped it, but a fresh query can resolve a neighbouring sample
  * whose normal is tilted on curves, reading up to ~0.5 u beyond. One kart
- * half-width of slack; anything past that is a real escape.
+ * half-width of slack; anything past that is a real escape. Shared with
+ * the runtime self-check since M17 (I-3): CONFIG.track.wallToleranceU.
  */
-const WALL_TOL = 0.75;
+const WALL_TOL = CONFIG.track.wallToleranceU;
 
 function mod1(x: number): number {
   return ((x % 1) + 1) % 1;
@@ -409,35 +413,27 @@ describe('M9 containment (PLAN.md §7)', () => {
               spline.nearest(grid.x, grid.z).index,
             );
           }
-          const race = new Race(
-            karts,
-            def.laps,
-            karts.map((k) => spline.nearest(k.x, k.z).t),
-          );
+          const sim = new RaceSim(def, karts, { itemSeed: 77 });
+          const race = sim.race;
           const rng = new Rng(0x5eed + def.id.length);
           const controllers = karts.map(
             (kart) =>
               new AIController({
                 kart,
-                track,
+                track: sim.track,
                 rng,
                 difficulty: 'hard',
                 playerProgress: () => race.stateOf(karts[0]!).tracker.progress,
                 ownProgress: () => race.stateOf(kart).tracker.progress,
               }),
           );
-          const items = new ItemSystem(def.itemBoxRows, spline, new Rng(77));
           // §4.4 lap times rise with difficulty (~50/60/70 s); budget
           // per-lap time plus countdown and traffic slack.
           const maxTicks = (def.laps * 95 + 60) * CONFIG.tickRateHz;
           let ticks = 0;
           while (race.phase !== 'finished' && ticks < maxTicks) {
             const inputs = controllers.map((c) => c.update(DT));
-            race.update(DT, karts, inputs, track);
-            const positions = new Map(
-              race.standings(karts).map((row) => [row.kart.id, row.position]),
-            );
-            items.update(DT, karts, inputs, track, positions);
+            sim.step(DT, karts, inputs);
             ticks++;
           }
           expect(race.phase, 'AI race did not finish').toBe('finished');
@@ -447,6 +443,109 @@ describe('M9 containment (PLAN.md §7)', () => {
       );
     });
   }
+
+  // --- Injected fork-surface bug (M17 done-when gate) -----------------------
+
+  /**
+   * Deliberately broken query for the M17 done-when gate: its height-aware
+   * association - the path Race's containment check queries with - reports
+   * the MAIN road's patch for any kart standing on an alt-route branch,
+   * the "wrong road at a fork overlap" bug class the pre-M17 widened check
+   * used to mask (REVIEW.md I-3). The grounded 2D path (Kart's own
+   * association and ground clamp) stays truthful, so the kart really is on
+   * the branch while the check believes it is on the main road. The
+   * tightened, route-aware oracle must flag that as a surface error.
+   */
+  class ForkConfusedQuery extends SplineTrackQuery {
+    /** The same def with the alt routes stripped: a main-only view. */
+    readonly mainView: SplineTrackQuery;
+
+    constructor(def: TrackDef, spline: Spline, branches: readonly Spline[]) {
+      super(def, spline, branches);
+      const { altRoutes: _altRoutes, ...mainDef } = def;
+      this.mainView = new SplineTrackQuery(mainDef, spline);
+    }
+
+    nearest(x: number, z: number, hint?: number, y?: number): RoutedNearest {
+      const n = super.nearest(x, z, hint, y);
+      if (y !== undefined && n.route > 0) {
+        return this.mainView.nearest(x, z, undefined, y);
+      }
+      return n;
+    }
+  }
+
+  describe('injected fork-surface bug (M17 gate)', () => {
+    it(
+      'flags a kart standing on the wrong road at a fork overlap',
+      { timeout: simTimeout(60_000) },
+      () => {
+        const def = duneCanyon;
+        const layout = buildTrackLayout(def);
+        const honest = new SplineTrackQuery(def, layout.spline, layout.branches);
+        const confused = new ForkConfusedQuery(def, layout.spline, layout.branches);
+        const surface = honest.offroadSurface;
+
+        // Vantage: the branch sample whose main-road patch height differs
+        // the most from the branch surface - the clearest wrong-road spot.
+        let vantage: {
+          x: number;
+          z: number;
+          y: number;
+          heading: number;
+          index: number;
+          gap: number;
+        } | null = null;
+        layout.branches.forEach((branch, b) => {
+          for (const s of branch.samples) {
+            const n = honest.nearest(s.pos.x, s.pos.z, undefined, s.pos.y);
+            if (n.route !== b + 1) continue; // must own-associate
+            const y = surfaceHeightAt(surface, n);
+            const mainY = surfaceHeightAt(
+              surface,
+              confused.mainView.nearest(s.pos.x, s.pos.z, undefined, y),
+            );
+            const gap = Math.abs(y - mainY);
+            if (!vantage || gap > vantage.gap) {
+              vantage = {
+                x: s.pos.x,
+                z: s.pos.z,
+                y,
+                heading: Math.atan2(s.tangent.x, s.tangent.z),
+                index: n.index,
+                gap,
+              };
+            }
+          }
+        });
+        // The vantage must genuinely separate the two roads, or the gate
+        // would silently stop testing anything (track edits move it).
+        expect(vantage, 'no fork vantage found').not.toBeNull();
+        expect(vantage!.gap, 'fork vantage height separation').toBeGreaterThan(
+          CONFIG.track.surfaceGapToleranceU * 2,
+        );
+
+        const drive = (track: SplineTrackQuery): number => {
+          const kart = new Kart({ id: 0, name: 'probe' });
+          kart.resetTo(vantage!.x, vantage!.y, vantage!.z, vantage!.heading, vantage!.index);
+          const sim = new RaceSim(def, [kart], { layout, track, items: false });
+          // Seed the check's association hint to the branch, exactly where
+          // the kart stands: both runs start from the same (correct)
+          // association, so the only difference is the injected bug.
+          sim.race.stateOf(kart).nearestHint = vantage!.index;
+          sim.race.phase = 'racing';
+          for (let i = 0; i < 30; i++) sim.step(DT, [kart], [COAST]);
+          return sim.race.containmentSurfaceErrors;
+        };
+
+        // Control: the honest query keeps the kart on its branch - clean.
+        expect(drive(honest)).toBe(0);
+        // Injected bug: same drive, confused association - the tightened
+        // check must catch the kart "standing on the wrong road".
+        expect(drive(confused)).toBeGreaterThan(0);
+      },
+    );
+  });
 
   // --- Nearest-point association -------------------------------------------
 

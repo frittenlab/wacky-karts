@@ -1,9 +1,10 @@
-import type { TrackDef } from '../TrackDef';
+import type { TrackDef } from '../../src/track/TrackDef';
 
 /**
  * M2 test track: a flat, wide oval with gentle curves - used while the
- * driving model is developed. Replaced by the three real tracks in M6
- * (kept around afterwards as a fixture for unit tests).
+ * driving model was developed. Replaced by the three real tracks in M6
+ * and moved to the test fixtures in M17 (M-21): a pure test fixture,
+ * not shipped with the game.
  */
 export const testOval: TrackDef = {
   id: 'test-oval',

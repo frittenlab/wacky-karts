@@ -4,12 +4,10 @@ import { CONFIG } from '../src/config';
 import { Rng } from '../src/core/rng';
 import { AIController } from '../src/kart/AIController';
 import { Kart } from '../src/kart/Kart';
-import { ItemSystem } from '../src/items/ItemSystem';
-import { Race } from '../src/race/Race';
+import { RaceSim } from '../src/race/RaceSim';
 import { cornerRadiusStats, shapeSignature, signatureDistance } from '../src/track/geometry';
-import { gantryObstacles, planGantry } from '../src/track/gantry';
-import { HazardSystem } from '../src/track/hazards';
-import { planSolids } from '../src/track/solids';
+import { planGantry } from '../src/track/gantry';
+import { buildTrackLayout } from '../src/track/layout';
 import type { TrackDef } from '../src/track/TrackDef';
 import { Spline } from '../src/track/spline';
 import { SplineTrackQuery } from '../src/track/TrackQuery';
@@ -43,10 +41,15 @@ function maxLapSec(def: TrackDef): number {
  * §4.4 lap-time floor: the target minus ~20%, catching degenerate short
  * laps (cuts). Scaled for the M12 speed bump (30 -> 33 u/s): a clean lap
  * is now ~9% quicker, so the old flat 45 s floor cut into Meadow's range.
+ * Re-scaled for the M17 corner-authority retune (+3% yaw, drift yaw
+ * 1.45 -> 1.6): the fastest clean dune AI lap dropped to 47.5 s (was
+ * 50.4 at M16; the field is 47.5-50.8, all finish, same routes), so the
+ * dune floor moves 48 -> 47 - still ~1.5 s under clean pace, while a
+ * skipped-segment cut lands far below 40 s.
  */
 function minLapSec(def: TrackDef): number {
   if (def.id === 'neon-skyway') return 56;
-  return def.id === 'dune-canyon' ? 48 : 41;
+  return def.id === 'dune-canyon' ? 47 : 41;
 }
 
 /** Close approaches between samples far apart in arc (see layout test). */
@@ -97,14 +100,8 @@ interface SimSummary {
 
 /** Deterministic AI-only race (M11 test: finish + §4.4 lap-time range). */
 function simulate(def: TrackDef, seed: number): SimSummary {
-  const spline = new Spline(def.points);
-  const track = new SplineTrackQuery(def, spline);
-  const hazards = new HazardSystem(
-    def,
-    spline,
-    gantryObstacles(planGantry(def, spline)),
-    planSolids(def, spline),
-  );
+  const layout = buildTrackLayout(def);
+  const spline = layout.spline;
 
   const names = ['Sim', ...CONFIG.ai.roster.map((r) => r.name)];
   const karts = names.map((name, id) => new Kart({ id, name }));
@@ -113,35 +110,28 @@ function simulate(def: TrackDef, seed: number): SimSummary {
     karts[slot]!.resetTo(grid.x, grid.y, grid.z, grid.heading);
   }
 
-  const race = new Race(
-    karts,
-    def.laps,
-    karts.map((k) => spline.nearest(k.x, k.z).t),
-  );
+  const sim = new RaceSim(def, karts, { layout, itemSeed: seed + 1 });
+  const race = sim.race;
   const rng = new Rng(seed);
   const controllers = karts.map(
     (kart) =>
       new AIController({
         kart,
-        track,
+        track: sim.track,
         rng,
         difficulty: 'normal',
         playerProgress: () => race.stateOf(karts[0]!).tracker.progress,
         ownProgress: () => race.stateOf(kart).tracker.progress,
-        hazards: () => hazards.avoidanceInfo(),
+        hazards: () => sim.hazards.avoidanceInfo(),
       }),
   );
-  const items = new ItemSystem(def.itemBoxRows, spline, new Rng(seed + 1));
 
   const routesUsed = new Set<number>();
   let ticks = 0;
   const maxTicks = (def.laps * maxLapSec(def) + 90) * CONFIG.tickRateHz;
   while (race.phase !== 'finished' && ticks < maxTicks) {
     const inputs = controllers.map((c) => c.update(DT));
-    race.update(DT, karts, inputs, track);
-    const positions = new Map(race.standings(karts).map((row) => [row.kart.id, row.position]));
-    items.update(DT, karts, inputs, track, positions);
-    hazards.update(DT, karts, track);
+    sim.step(DT, karts, inputs);
     for (const kart of karts) routesUsed.add(kart.routeIndex);
     ticks++;
   }

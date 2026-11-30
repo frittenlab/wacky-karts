@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { CONFIG } from '../src/config';
 import { Rng } from '../src/core/rng';
 import { Kart } from '../src/kart/Kart';
+import { RaceSim } from '../src/race/RaceSim';
 import { buildTrack } from '../src/render/TrackBuilder';
 import { BANNER_HALF_DEPTH, planBannersForTrack } from '../src/track/banners';
 import { barrierKindFor, planBarriers } from '../src/track/barriers';
@@ -12,8 +13,8 @@ import {
   KART_CORRIDOR_TOP_U,
   SELF_CROSSING_MIN_DY_U,
 } from '../src/track/crossings';
-import { HazardSystem } from '../src/track/hazards';
-import { gantryObstacles, planGantry } from '../src/track/gantry';
+import type { HazardSystem } from '../src/track/hazards';
+import { planGantry } from '../src/track/gantry';
 import { landmarkSolids, planLandmarksForTrack } from '../src/track/landmarks';
 import {
   FLORA_FOOTPRINT,
@@ -24,9 +25,9 @@ import {
   seedFromId,
 } from '../src/track/scenery';
 import { Spline } from '../src/track/spline';
-import { planPillars, planSolids, type SolidShape } from '../src/track/solids';
+import { planPillars, type SolidShape } from '../src/track/solids';
 import { DECK_SURFACE, surfaceHeightAt, type OffroadSurface } from '../src/track/surface';
-import { SplineTrackQuery } from '../src/track/TrackQuery';
+import type { SplineTrackQuery } from '../src/track/TrackQuery';
 import type { TrackDef } from '../src/track/TrackDef';
 import { TRACKS } from '../src/track/tracks/index';
 
@@ -57,7 +58,7 @@ import { TRACKS } from '../src/track/tracks/index';
 
 const DT = 1 / CONFIG.tickRateHz;
 /** Observer-side wall overshoot tolerance (see containment.test.ts). */
-const WALL_TOL = 0.75;
+const WALL_TOL = CONFIG.track.wallToleranceU;
 /** How far above the road a kart body can reach (the M11 graze probe's ceiling). */
 const REACH_CEILING = 2.5;
 
@@ -74,13 +75,15 @@ interface Sim {
   solids: readonly SolidShape[];
 }
 
-/** Build the full simulation stack exactly like Game.beginRace (§4.9). */
+/**
+ * The shared simulation stack (M17 I-2): the same RaceSim construction
+ * the Game and every simulation test use, with no karts registered -
+ * the drives below are input-driven probes that call kart.update and
+ * hazards.update themselves.
+ */
 function simFor(def: TrackDef): Sim {
-  const spline = new Spline(def.points);
-  const track = new SplineTrackQuery(def, spline);
-  const solids = planSolids(def, spline);
-  const hazards = new HazardSystem(def, spline, gantryObstacles(planGantry(def, spline)), solids);
-  return { track, hazards, solids };
+  const sim = new RaceSim(def, [], { items: false });
+  return { track: sim.track, hazards: sim.hazards, solids: sim.layout.solids };
 }
 
 type Sample = Spline['samples'][number];

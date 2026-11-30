@@ -5,7 +5,7 @@ import { planScenery, seedFromId, type SceneryKind } from '../src/track/scenery'
 import { Spline } from '../src/track/spline';
 import type { SceneryStyle } from '../src/track/TrackDef';
 import { TRACKS } from '../src/track/tracks/index';
-import { testOval } from '../src/track/tracks/testOval';
+import { testOval } from './fixtures/testOval';
 
 /**
  * Scenery placement planner (PLAN.md §7 M8). The builder half is rendering

@@ -3,17 +3,17 @@ import { Kart } from '../kart/Kart';
 import { PlayerController } from '../kart/PlayerController';
 import { AIController } from '../kart/AIController';
 import type { KartController, KartInput } from '../kart/Kart';
-import { ItemSystem } from '../items/ItemSystem';
+import type { ItemSystem } from '../items/ItemSystem';
 import { RaceView } from '../render/raceView';
-import { Spline } from '../track/spline';
-import { SplineTrackQuery } from '../track/TrackQuery';
-import { HazardSystem } from '../track/hazards';
-import { gantryObstacles, planGantry } from '../track/gantry';
-import { planSolids } from '../track/solids';
+import type { Spline } from '../track/spline';
+import type { SplineTrackQuery } from '../track/TrackQuery';
+import type { HazardSystem } from '../track/hazards';
+import { buildTrackLayout } from '../track/layout';
 import { TRACKS, trackById } from '../track/tracks/index';
 import type { TrackDef } from '../track/TrackDef';
 import { Rng } from './rng';
-import { Race } from '../race/Race';
+import type { Race } from '../race/Race';
+import { ITEM_SEED_BASE, RaceSim } from '../race/RaceSim';
 import { GrandPrix } from '../race/GrandPrix';
 import { loadBestLaps, saveBestLap } from './bestLaps';
 import { AudioSystem } from '../audio/system';
@@ -69,8 +69,6 @@ type Mode = 'single' | 'gp';
 /** Base RNG seed for AI behaviour; +1 per race keeps runs varied but
  *  still deterministic. */
 const AI_SEED_BASE = 0x5eed;
-/** Base RNG seed for item rolls; +1 per race, same idea. */
-const ITEM_SEED_BASE = 0x17e7;
 
 export class Game {
   private state: GameState = 'title';
@@ -111,6 +109,13 @@ export class Game {
 
   // --- Per-race state (rebuilt by beginRace) ------------------------------
   private trackDef: TrackDef | null = null;
+  /**
+   * The running race's headless simulation (M17 I-2): owns the track
+   * stack (layout, query, hazards, race, items) and the one true tick
+   * order. The fields below are the same objects, kept as shortcuts for
+   * the accessors spread across this file.
+   */
+  private sim: RaceSim | null = null;
   private spline: Spline | null = null;
   private trackQuery: SplineTrackQuery | null = null;
   private race: Race | null = null;
@@ -715,18 +720,14 @@ export class Game {
   private beginRace(def: TrackDef, gridOrder: readonly number[]): void {
     this.trackDef = def;
     this.lastGridOrder = gridOrder;
-    this.spline = new Spline(def.points);
-    this.trackQuery = new SplineTrackQuery(def, this.spline);
-    // Hazards (M11): planned from the def, plus the start-gantry posts as
-    // static collision obstacles.
-    this.hazards = new HazardSystem(
-      def,
-      this.spline,
-      gantryObstacles(planGantry(def, this.spline)),
-      planSolids(def, this.spline),
-    );
+    // M19: one shared TrackLayout - main spline, alt-route branches,
+    // gantry plan, solids plan - computed once per track load. The
+    // renderer gets it here; the RaceSim below gets the same object, so
+    // meshes, hazards and physics can never drift apart.
+    const layout = buildTrackLayout(def);
+    this.spline = layout.spline;
 
-    this.view.loadTrack(def, this.spline);
+    this.view.loadTrack(def, layout.spline, layout.branches);
     this.view.clearKarts();
     // Racers (M14): the player's chosen character + kart, and each AI
     // character in its preferred kart (mixed chassis). Colours: the
@@ -752,24 +753,33 @@ export class Game {
     for (let slot = 0; slot < total; slot++) {
       const kart = this.karts.find((k) => k.id === gridOrder[slot]);
       if (!kart) throw new Error(`beginRace: no kart for grid slot ${slot}`);
-      const grid = this.spline.gridPosition(slot, total);
+      const grid = layout.spline.gridPosition(slot, total);
       // Seed the nearest-sample hint so the first tick after placement does
       // not need a global rescan (M9 root cause #1).
-      kart.resetTo(grid.x, grid.y, grid.z, grid.heading, this.spline.nearest(grid.x, grid.z).index);
+      kart.resetTo(
+        grid.x,
+        grid.y,
+        grid.z,
+        grid.heading,
+        layout.spline.nearest(grid.x, grid.z).index,
+      );
     }
 
     this.raceCount++;
-    this.race = new Race(
-      this.karts,
-      def.laps,
-      this.karts.map((kart) => this.gridT(kart)),
-    );
+    // M17 I-2: the whole race stack - track query, hazards, race, items -
+    // lives in the shared headless RaceSim, the same class every
+    // simulation test drives. The fields below alias its parts for the
+    // accessors spread across this file; the tick itself is RaceSim.step,
+    // in the one true order.
+    this.sim = new RaceSim(def, this.karts, {
+      layout,
+      itemSeed: ITEM_SEED_BASE + this.raceCount,
+    });
+    this.trackQuery = this.sim.track;
+    this.hazards = this.sim.hazards;
+    this.race = this.sim.race;
+    this.items = this.sim.items;
     this.createControllers();
-    this.items = new ItemSystem(
-      def.itemBoxRows,
-      this.spline,
-      new Rng(ITEM_SEED_BASE + this.raceCount),
-    );
 
     this.prevSpinning = false;
     this.prevLap = 0;
@@ -849,18 +859,13 @@ export class Game {
     }
 
     const race = this.race!;
-    const trackQuery = this.trackQuery!;
     const prevRolling = this.player.itemRollTimer > 0;
 
     const inputs: KartInput[] = this.controllers.map((controller) => controller.update(dt));
-    race.update(dt, this.karts, inputs, trackQuery);
-
-    // Items run after the karts move, using this tick's standings.
-    const positions = new Map(race.standings(this.karts).map((row) => [row.kart.id, row.position]));
-    this.items!.update(dt, this.karts, inputs, trackQuery, positions);
-    // Hazards move after the karts: tumbleweeds roll and timed gates flip
-    // on the deterministic race clock (M11).
-    this.hazards!.update(dt, this.karts, trackQuery);
+    // M17 I-2: the one true tick order (karts+race, then items on this
+    // tick's standings, then hazards) lives in RaceSim.step, shared with
+    // every headless test.
+    this.sim!.step(dt, this.karts, inputs);
 
     this.playRaceSounds(prevRolling);
 
@@ -977,13 +982,6 @@ export class Game {
           }),
       ),
     ];
-  }
-
-  private gridT(kart: Kart): number {
-    // The tracker seed is the kart's own arc position: the grid sits behind
-    // the line, so the first crossing starts lap 1 for every kart.
-    const n = this.spline!.nearest(kart.x, kart.z);
-    return n.t;
   }
 
   // --- Audio ------------------------------------------------------------------

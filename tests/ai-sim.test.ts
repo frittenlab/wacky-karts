@@ -4,20 +4,19 @@ import { CONFIG } from '../src/config';
 import { Rng } from '../src/core/rng';
 import { AIController, type AiDifficulty } from '../src/kart/AIController';
 import { Kart } from '../src/kart/Kart';
-import { ItemSystem } from '../src/items/ItemSystem';
-import { Race } from '../src/race/Race';
+import { RaceSim } from '../src/race/RaceSim';
+import { buildTrackLayout } from '../src/track/layout';
 import type { TrackDef } from '../src/track/TrackDef';
-import { Spline } from '../src/track/spline';
-import { SplineTrackQuery } from '../src/track/TrackQuery';
 import { TRACKS } from '../src/track/tracks/index';
 
 /**
  * AI field simulation (PLAN.md §7 M8 tuning). Runs full all-AI races
- * headlessly - same wiring as Game.raceTick (controllers -> race ->
- * items) - and checks that every track is completable on every
- * difficulty and that the difficulty presets actually separate the
- * field. Also prints the tuning table (lap times, finish spread, falls,
- * item hits) that informed the M8 config tuning.
+ * headlessly through the shared RaceSim (M17 I-2) - the same tick the
+ * shipped game runs, including track hazards - and checks that every
+ * track is completable on every difficulty and that the difficulty
+ * presets actually separate the field. Also prints the tuning table
+ * (lap times, finish spread, falls, item hits) that informed the M8
+ * config tuning.
  */
 
 const DT = 1 / CONFIG.tickRateHz;
@@ -38,8 +37,8 @@ interface SimSummary {
 }
 
 function simulate(def: TrackDef, difficulty: AiDifficulty, seed: number): SimSummary {
-  const spline = new Spline(def.points);
-  const track = new SplineTrackQuery(def, spline);
+  const layout = buildTrackLayout(def);
+  const spline = layout.spline;
 
   const names = ['Sim', ...CONFIG.ai.roster.map((r) => r.name)];
   const karts = names.map((name, id) => new Kart({ id, name }));
@@ -48,11 +47,8 @@ function simulate(def: TrackDef, difficulty: AiDifficulty, seed: number): SimSum
     karts[slot]!.resetTo(grid.x, grid.y, grid.z, grid.heading);
   }
 
-  const race = new Race(
-    karts,
-    def.laps,
-    karts.map((k) => spline.nearest(k.x, k.z).t),
-  );
+  const sim = new RaceSim(def, karts, { layout, itemSeed: seed + 1 });
+  const race = sim.race;
   const rng = new Rng(seed);
   const ramClaims = new Map<number, { by: number; at: number }>();
   const rivals = (): readonly Kart[] => karts;
@@ -60,7 +56,7 @@ function simulate(def: TrackDef, difficulty: AiDifficulty, seed: number): SimSum
     (kart) =>
       new AIController({
         kart,
-        track,
+        track: sim.track,
         rng,
         difficulty,
         // All-AI field: the rubber band references the pole sitter.
@@ -70,7 +66,6 @@ function simulate(def: TrackDef, difficulty: AiDifficulty, seed: number): SimSum
         ramClaims,
       }),
   );
-  const items = new ItemSystem(def.itemBoxRows, spline, new Rng(seed + 1));
 
   const spinOuts = new Array(karts.length).fill(0);
   const falls = new Array(karts.length).fill(0);
@@ -83,9 +78,7 @@ function simulate(def: TrackDef, difficulty: AiDifficulty, seed: number): SimSum
   let ticks = 0;
   while (race.phase !== 'finished' && ticks < maxRaceSec * CONFIG.tickRateHz) {
     const inputs = controllers.map((c) => c.update(DT));
-    race.update(DT, karts, inputs, track);
-    const positions = new Map(race.standings(karts).map((row) => [row.kart.id, row.position]));
-    items.update(DT, karts, inputs, track, positions);
+    sim.step(DT, karts, inputs);
     karts.forEach((kart, i) => {
       if (kart.spinning && !wasSpinning[i]) spinOuts[i]++;
       wasSpinning[i] = kart.spinning;

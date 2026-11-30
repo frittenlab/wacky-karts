@@ -51,8 +51,56 @@ export function rubberBandScale(progressGapLaps: number, preset: AiPreset): numb
   return t >= 0 ? 1 + t * preset.rubberBandBehind : 1 + t * preset.rubberBandAhead;
 }
 
-/** How tightly the reference autopilot tracks its target line vs Hard. */
-const AUTOPILOT_STEER_GAIN = 2.5;
+/**
+ * Reference autopilot preset (M12): see AiOptions.autopilot. Built per
+ * controller from CONFIG.ai.reference (M17) so the tuning is read at
+ * construction time, like the difficulty presets.
+ */
+function autopilotPreset(drift: boolean): AiPreset {
+  const preset: AiPreset = {
+    speedMul: CONFIG.ai.reference.driftSpeedMul,
+    steerGain: CONFIG.ai.reference.driftSteerGain,
+    // A skilled drifter charges mini-turbos through real corners, entering
+    // drifts more often than the difficulty presets (drifting costs no
+    // forward speed, only line). Not so low as to slide flowy sweepers
+    // (dune-canyon): there the wide line costs more than the turbo pays.
+    driftCurvatureMul: CONFIG.ai.reference.driftCurvatureMul,
+    riskyRouteChance: 1,
+    driftMaxLevel: 3,
+    // Near-instant re-arm (M12): a skilled drifter chains drifts through
+    // consecutive corners - every tenth of a second of cooldown between
+    // releases is a mini-turbo left uncharged.
+    driftReArmSec: 0.05,
+    wobbleMul: 0,
+    lateralMul: 0.35,
+    itemIQ: 'tactical',
+    aggression: 0,
+    blockEngage: 0,
+    ramChancePerSec: 0,
+    rubberBandAhead: 0,
+    rubberBandBehind: 0,
+    // Unused: the autopilot always uses CONFIG.ai.referenceStartPressSec.
+    startDelaySec: [1.05, 1.05],
+    ramPerRaceRange: [0, 0],
+  };
+  if (drift) return preset;
+  // A clean-line driver who neither drifts nor itemises also does not
+  // apex perfectly or hold a metronome-steady line: good, but visibly
+  // not an alien. Deliberately a touch slower than an alien too (M12):
+  // the difficulty targets put this reference mid-pack on Normal, and
+  // Normal's rubber band then keys the whole field's pace to it.
+  return {
+    ...preset,
+    // The clean reference stays at true base speed: only the drifting
+    // expert extracts extra pace (see CONFIG.ai.reference.driftSpeedMul).
+    speedMul: 1,
+    driftCurvatureMul: 99,
+    driftMaxLevel: 0,
+    steerGain: CONFIG.ai.reference.cleanSteerGain,
+    wobbleMul: CONFIG.ai.reference.cleanWobbleMul,
+    lateralMul: CONFIG.ai.reference.cleanLateralMul,
+  };
+}
 
 /**
  * Gate-rhythm read distance for the reference autopilot (M12): Hard's
@@ -64,34 +112,6 @@ const AUTOPILOT_STEER_GAIN = 2.5;
  * AI, which would quietly compress the difficulty spread.
  */
 const AUTOPILOT_GATE_LOOKAHEAD_U = 120;
-
-/** Reference autopilot preset (M12): see AiOptions.autopilot. */
-const AUTOPILOT_PRESET: AiPreset = {
-  speedMul: 1,
-  steerGain: AUTOPILOT_STEER_GAIN,
-  // A skilled drifter charges mini-turbos through real corners, entering
-  // drifts more often than the difficulty presets (drifting costs no
-  // forward speed, only line). Not so low as to slide flowy sweepers
-  // (dune-canyon): there the wide line costs more than the turbo pays.
-  driftCurvatureMul: 0.65,
-  riskyRouteChance: 1,
-  driftMaxLevel: 3,
-  // Near-instant re-arm (M12): a skilled drifter chains drifts through
-  // consecutive corners - every tenth of a second of cooldown between
-  // releases is a mini-turbo left uncharged.
-  driftReArmSec: 0.05,
-  wobbleMul: 0,
-  lateralMul: 0.35,
-  itemIQ: 'tactical',
-  aggression: 0,
-  blockEngage: 0,
-  ramChancePerSec: 0,
-  rubberBandAhead: 0,
-  rubberBandBehind: 0,
-  // Unused: the autopilot always uses CONFIG.ai.referenceStartPressSec.
-  startDelaySec: [1.05, 1.05],
-  ramPerRaceRange: [0, 0],
-};
 
 export interface AiOptions {
   readonly kart: Kart;
@@ -116,8 +136,9 @@ export interface AiOptions {
   /** Shared per-race ram claims; enforces one rammer per target (M12). */
   readonly ramClaims?: RamClaims;
   /**
-   * Reference autopilot (M12 difficulty checks): fixed 1.0 speed scale (no
-   * rubber band, no difficulty speed multiplier), a tight clean line, no
+   * Reference autopilot (M12 difficulty checks): fixed reference speed
+   * scale (no rubber band, no difficulty multiplier; see
+   * CONFIG.ai.reference), a tight clean line, no
    * aggression, and the fast route at every fork (a sensible racing line;
    * "clean" refers to no drifting and no items). It takes the fork like a
    * skilled player and presses throttle just inside the start-boost window
@@ -218,22 +239,7 @@ export class AIController implements KartController {
 
   constructor(private readonly options: AiOptions) {
     if (options.autopilot) {
-      this.preset = options.autopilot.drift
-        ? AUTOPILOT_PRESET
-        : {
-            ...AUTOPILOT_PRESET,
-            driftCurvatureMul: 99,
-            driftMaxLevel: 0,
-            // A clean-line driver who neither drifts nor itemises also
-            // does not apex perfectly or hold a metronome-steady line:
-            // good, but visibly not an alien. Deliberately a touch slower
-            // than an alien too (M12): the difficulty targets put this
-            // reference mid-pack on Normal, and Normal's rubber band then
-            // keys the whole field's pace to it.
-            steerGain: 1.7,
-            wobbleMul: 0.85,
-            lateralMul: 0.85,
-          };
+      this.preset = autopilotPreset(options.autopilot.drift);
       this.persona = 0;
     } else {
       this.preset = CONFIG.ai.difficulties[options.difficulty ?? CONFIG.ai.defaultDifficulty];
@@ -438,11 +444,11 @@ export class AIController implements KartController {
     }
 
     // Rubber-band against the player, then the difficulty preset. The
-    // reference autopilot runs at a fixed 1.0 scale (M12).
+    // autopilot presets carry zero rubber band (scale 1) and their own
+    // speedMul: 1.0 for the clean reference, CONFIG.ai.reference
+    // .driftSpeedMul for the drifting one (M12/M17).
     const gap = this.options.playerProgress() - this.options.ownProgress();
-    const speedScale = this.options.autopilot
-      ? 1
-      : rubberBandScale(gap, this.preset) * this.preset.speedMul;
+    const speedScale = rubberBandScale(gap, this.preset) * this.preset.speedMul;
 
     // A skilled drifting driver keeps the throttle pinned and drifts
     // through; everyone else (including the clean-line reference) eases
@@ -924,7 +930,9 @@ export class AIController implements KartController {
         // never band-dodge - the timing brake owns the crossing within
         // their sight range (sweeperThrottle), and a lateral dodge
         // fighting that plan shoves the kart into the weed. Only Easy
-        // ('random') falls back to the naive band dodge.
+        // ('random') falls back to the naive band dodge. (M17 probe: even
+        // a dodge restricted to crossings the brake plan abandoned
+        // re-phases arrivals into the weed - the stand-down stands.)
         if (this.preset.itemIQ !== 'random') continue;
         sawMoving = true;
         // A road-spanning sweeper's arrival point is too noisy to dodge:
@@ -1093,11 +1101,14 @@ export class AIController implements KartController {
       } else {
         continue; // open through our arrival: keep the hammer down
       }
-      if (arrival >= opensIn) continue;
+      if (arrival >= opensIn + CONFIG.ai.gateArriveMarginSec) continue;
       // Aim to arrive comfortably after the open (M12): the brake/coast
       // cap oscillates around the target speed, and a thin margin turns
-      // that jitter into arriving a tick before the gate opens.
-      const targetSpeed = forward / (opensIn + 0.4);
+      // that jitter into arriving a tick before the gate opens. The
+      // guard above uses the same margin - an arrival inside it still
+      // touches the gate's contact zone (gateZoneHalfU before the
+      // plane), so it must brake, not "keep the hammer down" (M17).
+      const targetSpeed = forward / (opensIn + CONFIG.ai.gateArriveMarginSec);
       // A near standstill costs more than the hit does - but the bar is
       // low (M12): a spin-out freezes the kart and restarts it from a
       // crawl anyway, so braking hard to a third of top speed still beats

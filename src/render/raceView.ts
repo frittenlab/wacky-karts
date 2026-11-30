@@ -202,24 +202,31 @@ export class RaceView {
   }
 
   /** Build and add all track meshes for a track definition. */
-  loadTrack(def: TrackDef, spline: Spline): void {
+  loadTrack(def: TrackDef, spline: Spline, prebuiltBranches?: readonly Spline[]): void {
     this.disposeTrackVisuals();
     this.renderer.setTheme(def.theme, def.id);
     this.beamMaterial.color.set(def.theme.accentColor);
     this.surface = def.offroadSurface ?? DECK_SURFACE;
     this.sceneryStyle = def.scenery ?? 'forest';
-    this.trackGroup = buildTrack(def, spline, {
-      assets: this.assets,
-      preset: this.renderer.quality,
-    });
+    this.trackGroup = buildTrack(
+      def,
+      spline,
+      {
+        assets: this.assets,
+        preset: this.renderer.quality,
+      },
+      prebuiltBranches,
+    );
     this.renderer.add(this.trackGroup);
     // M16: every route, so the sky's far shapes (skyline towers, mesas,
-    // hills) come from the corridor-clearing farScenery plan.
+    // hills) come from the corridor-clearing farScenery plan. M19: the
+    // branches are the shared TrackLayout's splines when given.
     const routes = [
       spline,
-      ...(def.altRoutes ?? []).map(
-        (alt) => new Spline(alt.points, CONFIG.track.samplesPerSegment, false),
-      ),
+      ...(prebuiltBranches ??
+        (def.altRoutes ?? []).map(
+          (alt) => new Spline(alt.points, CONFIG.track.samplesPerSegment, false),
+        )),
     ];
     this.sky = createSky(def.theme, def.scenery ?? 'forest', routes);
     this.renderer.add(this.sky.group);

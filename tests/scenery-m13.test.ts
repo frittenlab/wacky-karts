@@ -11,7 +11,7 @@ import { FLORA_FOOTPRINT, planFloraForTrack } from '../src/track/scenery';
 import { Spline } from '../src/track/spline';
 import type { TrackDef } from '../src/track/TrackDef';
 import { TRACKS } from '../src/track/tracks/index';
-import { testOval } from '../src/track/tracks/testOval';
+import { testOval } from './fixtures/testOval';
 
 /**
  * M13 scenery planning (PLAN.md §7 M13): flora, landmarks and banners

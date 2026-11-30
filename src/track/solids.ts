@@ -216,11 +216,21 @@ function reachableFromRoad(
  * their zone ranges, and roadside scenery props. Applied by
  * HazardSystem; rendered from the same definitions by TrackBuilder.
  */
-export function planSolids(def: TrackDef, spline: Spline): SolidShape[] {
+export function planSolids(
+  def: TrackDef,
+  spline: Spline,
+  /**
+   * Prebuilt branch splines, parallel to `def.altRoutes` (M19
+   * TrackLayout); built from the def when omitted.
+   */
+  prebuiltBranches?: readonly Spline[],
+): SolidShape[] {
   const groundY = propGroundY(def.offroadSurface ?? { kind: 'deck' });
-  const branches: Spline[] = (def.altRoutes ?? []).map(
-    (alt) => new Spline(alt.points, CONFIG.track.samplesPerSegment, false),
-  );
+  const branches: readonly Spline[] =
+    prebuiltBranches ??
+    (def.altRoutes ?? []).map(
+      (alt) => new Spline(alt.points, CONFIG.track.samplesPerSegment, false),
+    );
   const routes: Spline[] = [spline, ...branches];
   const solids: SolidShape[] = [];
 

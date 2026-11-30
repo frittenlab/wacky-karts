@@ -346,39 +346,40 @@ export class Race {
     // (vitest runs with MODE === 'test', the Playwright dev server with
     // DEV). Falling / respawning karts are exempt: they are outside the
     // boundary by design while tumbling or being rescued.
+    //
+    // M17 I-3: route-aware and tight. A grounded kart's height must match
+    // the drivable patch of its OWN association (nearest.route), or either
+    // direct neighbour on that route - a kart standing on some farther
+    // sample, or on another route's road at a fork overlap, is off the
+    // surface. The earlier ±2 flanks and any-route patch acceptance only
+    // ever masked the ground clamp's y-feedback dither, which is now fixed
+    // at the source (Kart.update queries in 2D while grounded).
     if (
       (import.meta.env.DEV || import.meta.env.MODE === 'test') &&
       !kart.falling &&
       !kart.respawning
     ) {
       const boundary = nearest.width / 2 + CONFIG.track.wallMargin;
-      if (track.wallAt(nearest.t, nearest.route) && Math.abs(nearest.lateral) > boundary + 0.5) {
+      if (
+        track.wallAt(nearest.t, nearest.route) &&
+        Math.abs(nearest.lateral) > boundary + CONFIG.track.wallToleranceU
+      ) {
         this.escapeTicks++;
         this.worstOvershootU = Math.max(this.worstOvershootU, Math.abs(nearest.lateral) - boundary);
       }
       if (!kart.airborne) {
         let gap = Math.abs(kart.y - surfaceHeightAt(track.offroadSurface, nearest));
-        if (gap > 0.5) {
+        if (gap > CONFIG.track.surfaceGapToleranceU) {
           // The drivable surface is piecewise - one patch per spline
-          // sample. Where a steep off-road blend meets tight curvature,
-          // adjacent patches differ by more than the tolerance and a
-          // kart crossing the patch boundary matches either side for a
-          // tick (M11 upper switchbacks; M12 dune ledge descent), with
-          // the ground clamp's y feedback dithering the sample choice
-          // exactly on the cost-equidistant boundary. Accept the near
-          // flank patches on both sides; only a kart standing on no
-          // nearby patch is off the surface. At a fork overlap the kart
-          // can stand on the OTHER route's road - branches sit a hair
-          // above the main road at the seam (M11) - while this
-          // association still reads the main loop, so accept any
-          // route's nearest patch too (M12).
-          for (const step of [-2, -1, 1, 2]) {
+          // sample - so a kart crossing a patch boundary legitimately
+          // matches either side: accept the two direct neighbours of the
+          // associated sample, on the associated route only (M17 I-3).
+          for (const step of [-1, 1]) {
             const patchY = track.patchSurfaceAt(nearest, kart.x, kart.z, step);
             if (patchY !== null) gap = Math.min(gap, Math.abs(kart.y - patchY));
           }
-          gap = Math.min(gap, track.nearestRoutePatchGapU(kart.x, kart.z, kart.y));
         }
-        if (gap > 0.5) {
+        if (gap > CONFIG.track.surfaceGapToleranceU) {
           this.surfaceTicks++;
           this.worstSurfaceGapU = Math.max(this.worstSurfaceGapU, gap);
         }

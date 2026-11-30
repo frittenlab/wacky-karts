@@ -109,10 +109,28 @@ export class SplineTrackQuery implements TrackQuery {
       ZoneDef &
       Partial<Pick<TrackDef, 'offroadSurface' | 'altRoutes'>>,
     private readonly spline: Spline,
+    /**
+     * Prebuilt branch splines, parallel to `def.altRoutes` (M19
+     * TrackLayout): pass the same Spline objects the renderer and hazard
+     * planner use, so sim and render can never drift apart. Built from
+     * the def when omitted.
+     */
+    prebuiltBranches?: readonly Spline[],
   ) {
     this.offroadSpeedFactor = def.offroadSpeedFactor;
     this.offroadSurface = def.offroadSurface ?? DECK_SURFACE;
     this.lengthU = spline.totalLength;
+
+    const altDefs = def.altRoutes ?? [];
+    if (prebuiltBranches && prebuiltBranches.length !== altDefs.length) {
+      throw new Error(
+        `SplineTrackQuery: ${prebuiltBranches.length} prebuilt branches for ` +
+          `${altDefs.length} alt routes`,
+      );
+    }
+    const branches: readonly Spline[] =
+      prebuiltBranches ??
+      altDefs.map((alt) => new Spline(alt.points, CONFIG.track.samplesPerSegment, false));
 
     const routes: Route[] = [
       {
@@ -124,8 +142,9 @@ export class SplineTrackQuery implements TrackQuery {
         sampleOffset: 0,
       },
     ];
-    for (const alt of def.altRoutes ?? []) {
-      const branch = new Spline(alt.points, CONFIG.track.samplesPerSegment, false);
+    for (let b = 0; b < altDefs.length; b++) {
+      const alt = altDefs[b]!;
+      const branch = branches[b]!;
       if (!(alt.joinFrom > 0 && alt.joinTo < 1 && alt.joinFrom < alt.joinTo)) {
         throw new Error(
           `altRoute: join window must satisfy 0 < joinFrom < joinTo < 1 ` +
@@ -272,42 +291,6 @@ export class SplineTrackQuery implements TrackQuery {
       });
     }
     return null;
-  }
-
-  /**
-   * Smallest |y - surface| over every route's nearest sample at (x, z)
-   * (M12 containment): at a fork overlap a kart can stand on the other
-   * route's road - branches sit a hair above the main road at the seam -
-   * while its association still reads the main loop, so the containment
-   * check must be able to see the road the kart is actually on. Only
-   * called on the rare gap path of the dev/test containment check, so a
-   * linear scan per route is fine.
-   */
-  nearestRoutePatchGapU(x: number, z: number, y: number): number {
-    let best = Infinity;
-    for (const route of this.routes) {
-      const samples = route.spline.samples;
-      let bi = 0;
-      let bd = Infinity;
-      for (let i = 0; i < samples.length; i++) {
-        const s = samples[i]!;
-        const d = (x - s.pos.x) ** 2 + (z - s.pos.z) ** 2;
-        if (d < bd) {
-          bd = d;
-          bi = i;
-        }
-      }
-      const s = samples[bi]!;
-      const lateral = (x - s.pos.x) * s.normal.x + (z - s.pos.z) * s.normal.z;
-      const h = surfaceHeightAt(this.offroadSurface, {
-        pos: s.pos,
-        width: s.width,
-        lateral,
-        bank: s.bank,
-      });
-      best = Math.min(best, Math.abs(y - h));
-    }
-    return best;
   }
 
   /**

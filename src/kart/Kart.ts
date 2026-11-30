@@ -63,12 +63,6 @@ export interface TrackQuery {
    * Null when the offset runs off an open branch's end.
    */
   patchSurfaceAt(n: RoutedNearest, x: number, z: number, offset: number): number | null;
-  /**
-   * Smallest |y - surface| over every route's nearest sample at (x, z)
-   * (M12 containment): at a fork overlap a kart can stand on another
-   * route's road while its association reads the main loop.
-   */
-  nearestRoutePatchGapU(x: number, z: number, y: number): number;
 }
 
 export interface KartOptions {
@@ -508,7 +502,20 @@ export class Kart {
     this.heading -= this.steerAngle * turnRate * authority * dir * dt;
 
     // --- Surface ----------------------------------------------------------
-    let nearest = track.nearest(this.x, this.z, this.nearestIndex, this.y);
+    // Height (y) only steers the nearest-point search while airborne
+    // (stacked decks resolve by height). A grounded kart queries in 2D:
+    // feeding back the y the ground clamp just set makes the sample choice
+    // on cost-equidistant patch boundaries depend on which patch won last
+    // tick, dithering the association (M11 upper switchbacks, M12 dune
+    // ledge) - the true fix behind M17's tightened containment oracle.
+    // The hinted search's continuity weighting alone keeps a kart on the
+    // correct deck at self-crossings.
+    let nearest = track.nearest(
+      this.x,
+      this.z,
+      this.nearestIndex,
+      this.airborne ? this.y : undefined,
+    );
     this.nearestIndex = nearest.index;
     this.routeIndex = nearest.route;
     const roadHalf = nearest.width / 2;
@@ -564,7 +571,7 @@ export class Kart {
     this.z += (fz * this.speed + rz * this.lateralVel) * dt;
 
     // --- Ground height / vertical (jump ramps, falls; §4.4, M9) --------------
-    nearest = track.nearest(this.x, this.z, this.nearestIndex, this.y);
+    nearest = track.nearest(this.x, this.z, this.nearestIndex, this.airborne ? this.y : undefined);
     this.nearestIndex = nearest.index;
     this.routeIndex = nearest.route;
     const roadHalfNow = nearest.width / 2;
@@ -713,7 +720,8 @@ export class Kart {
    */
   enforceWalls(track: TrackQuery): void {
     if (this.airborne || this.falling || this.respawning) return;
-    const nearest = track.nearest(this.x, this.z, this.nearestIndex, this.y);
+    // Grounded 2D query (see the surface section in update): no y feedback.
+    const nearest = track.nearest(this.x, this.z, this.nearestIndex, undefined);
     this.nearestIndex = nearest.index;
     this.routeIndex = nearest.route;
     if (!track.wallAt(nearest.t, nearest.route)) return;

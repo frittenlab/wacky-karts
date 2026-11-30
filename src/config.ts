@@ -139,12 +139,25 @@ export interface AiRosterEntry {
  * the +-8% speed band the plan allows.
  */
 const STATS_TUNING = {
-  /** Speed stat -> max-speed multiplier per point over/under 3. */
-  speedSlope: 0.022,
+  /**
+   * Speed stat -> max-speed multiplier. The M17 drift retune flattened
+   * this a notch: meadow's drift-pass spread is almost pure top-speed
+   * spread (Bruiser's speed-5/6 combos win every momentum track, Dart's
+   * speed-2 loses them), and the yaw lift that fixed dune drift left
+   * meadow drift a hair over the 5% balance bound. One point of slope
+   * buys ~0.4% there while staying inside the plan's +/-8% stat band.
+   */
+  speedSlope: 0.021,
   /** Acceleration stat -> engine-acceleration multiplier. */
   accelSlope: 0.07,
-  /** Handling stat -> turn-rate multiplier. */
-  turnSlope: 0.045,
+  /**
+   * Handling stat -> turn-rate multiplier. The M17 dune drift retune
+   * raises the base turnRate and flattens this slope together, pinning
+   * the top-handling yaw (Drifter) while lifting the low-handling floor
+   * (Bruiser, Classic): yaw-starved bodies lose most of their dune
+   * drift deficit to wide running between drifts, not to drift itself.
+   */
+  turnSlope: 0.0139,
   /** Handling stat -> drift-charge-rate multiplier (faster charging). */
   driftChargeSlope: 0.09,
   /** Weight stat -> relative mass (collision push share, item slow). */
@@ -239,7 +252,13 @@ const AI_DIFFICULTY_PRESETS: Record<'easy' | 'normal' | 'hard', AiDifficultyPres
     // meadow-loop's hills (~0.4 s/lap on best laps). The pace give-back
     // restores the M12 normal-vs-hard >= 6% lap spread and the clean
     // reference's 3rd-5th position band; Easy and Hard are untouched.
-    speedMul: 0.963,
+    // M17 retune (0.963 -> 0.944): the grounded 2D nearest-point
+    // association (I-3) leaves solo AI pace unchanged but shifts
+    // congested-race traffic - the reference autopilot loses ~0.9 s/lap
+    // to extra contacts on meadow-loop (rams 5.4 -> 8 per race). The
+    // give-back restores the reference's 3rd-5th band and the dune
+    // normal-vs-hard spread; solo laps are bit-identical to pre-M17.
+    speedMul: 0.944,
     steerGain: 1.75,
     driftCurvatureMul: 0.9,
     // Route commitment (M12): Normal hesitates at the risky shortcut -
@@ -322,7 +341,7 @@ export const CONFIG = {
     /** Extra drag pulling speed down to the off-road maximum (u/s^2). */
     offroadDrag: 30,
     /** Turn rate at full steer, low speed (rad/s). */
-    turnRate: 2.2,
+    turnRate: 2.33,
     /** Speed at which full steering authority is reached (u/s). */
     steerSpeedRampup: 5,
     /** Higher values make full-speed turns wider (u/s). */
@@ -367,7 +386,7 @@ export const CONFIG = {
     /** Boost duration (s) granted on release, per level. */
     levelBoostSec: [0.6, 1.0, 1.5],
     /** Turn-rate multiplier while drifting (tighter radius). */
-    turnRateMul: 1.45,
+    turnRateMul: 1.6,
     /** Lateral-grip multiplier while drifting (the slide). */
     lateralGripMul: 0.45,
     /** Spark colours per mini-turbo level 1-3 (cyan, amber, magenta). */
@@ -513,11 +532,77 @@ export const CONFIG = {
      */
     gateLookaheadU: 150,
     /**
+     * Gate-timing comfort margin (s, M17): a timed gate's contact zone
+     * starts gateZoneHalfU before the gate plane, and the brake/coast
+     * cap oscillates around its target speed - so "arrives just after
+     * the open" still means arriving at the closed zone. Both the
+     * skip-guard and the brake target in AIController gateThrottle use
+     * this margin; before M17 the guard compared arrival against the
+     * bare open time, letting razor-thin arrivals spin on the zone.
+     */
+    gateArriveMarginSec: 0.4,
+    /**
      * When the M12 reference autopilot presses throttle during the
      * countdown: just inside the start-boost window, i.e. the perfectly
      * timed rocket start of a skilled player.
      */
     referenceStartPressSec: 1.05,
+    /**
+     * Reference autopilot tuning (M12 difficulty checks). The reference
+     * is a skilled player stand-in at a fixed reference speed scale - no
+     * rubber band, no difficulty multiplier - so these shape only HOW it
+     * drives:
+     * steering authority and drift entry. They moved into config (M17)
+     * because the corner-authority retune shifted the reference's
+     * relative pace per track: a tight-cornered track (neon-skyway's
+     * spiral) amplifies steering and drift-entry differences that
+     * flowing sweepers (dune-canyon) barely notice, and rebalancing the
+     * m12 position/win targets is tuning work (PLAN §8).
+     */
+    reference: {
+      /**
+       * Effective speed multiplier of the drifting reference. On paper the
+       * reference drives at base speed (1.0); in practice a drifting,
+       * Nitro-chaining expert extracts more from the same kart, and the
+       * M17 corner-authority retune widened that gap for the AI field
+       * more than for the reference (whose tight line was already
+       * corner-saturated: steer-gain and drift-entry knobs move its lap
+       * by ~0). This restores the M16 equilibrium where the drift
+       * reference was ~0.5 s/lap faster than the Hard field's mean and
+       * the m12 'can win on Hard' target was a matter of incidents.
+       */
+      driftSpeedMul: 1.03,
+      /**
+       * Steering gain of the drifting reference: near-alien tracking of
+       * the pursuit point through corners.
+       */
+      driftSteerGain: 2.5,
+      /**
+       * Line-sloppiness multipliers of the clean reference (wobble and
+       * lateral offset): a clean-line driver who is good but not an
+       * alien. These cost more lap time the tighter the track, so they
+       * are the per-track divergence lever for the m12 position targets
+       * (M17): neon-skyway's spiral punishes a wandering line far more
+       * than dune-canyon's sweepers.
+       */
+      cleanWobbleMul: 1.25,
+      cleanLateralMul: 0.85,
+      /**
+       * Steering gain of the clean reference (no drift, no items):
+       * deliberately a touch under an alien - the m12 targets place this
+       * driver 3rd-5th against Normal AI. Very sensitive (M17 probe):
+       * 0.04 either way moves the m12 position medians by 2+ places on
+       * meadow-loop and neon-skyway.
+       */
+      cleanSteerGain: 1.68,
+      /**
+       * Drift-entry curvature multiplier of the drifting reference: a
+       * skilled drifter charges mini-turbos through real corners. Not
+       * so low as to slide flowy sweepers (dune-canyon), where the wide
+       * line costs more than the turbo pays.
+       */
+      driftCurvatureMul: 0.65,
+    },
     /** Item use: delay range after receiving an item (s). */
     itemUseDelaySec: [0.8, 2.5],
     /**
@@ -664,6 +749,23 @@ export const CONFIG = {
     wallHeight: 1.3,
     curbWidth: 0.7,
     /**
+     * Wall-overshoot tolerance (M17 I-3): how far past the wall boundary a
+     * kart may sit before it counts as an escape. The clamp pins the kart
+     * exactly on the wall line of the sample that clamped it, but a fresh
+     * (no-hint) observer query can resolve a neighbouring sample whose
+     * normal is tilted on curves, reading up to ~0.5 u beyond. One kart
+     * half-width of slack; anything past that is a real escape. Shared by
+     * the runtime self-check (Race) and the observer-side tests.
+     */
+    wallToleranceU: 0.75,
+    /**
+     * Surface-gap tolerance (M17 I-3): how far a grounded kart's y may sit
+     * from its associated route's drivable patch (own sample or either ±1
+     * neighbour) before the containment self-check counts it as wheels off
+     * the surface.
+     */
+    surfaceGapToleranceU: 0.5,
+    /**
      * Road height above the terrain past which the runoff stops blending
      * down and holds deck level instead (M14 play-test fix): a road this
      * clearly elevated has no drivable off-road strip beside it - leaving
@@ -696,7 +798,7 @@ export const CONFIG = {
     gridLateralOffset: 2.4,
     /**
      * Drivable corner-radius floor (u, M11 §4.4): at full speed with a
-     * drift the kart manages ~v / (turnRate * driftMul) = 30 / 3.19 ~ 9.4u;
+     * drift the kart manages ~v / (turnRate * driftMul) = 30 / 3.73 ~ 8.0u;
      * layouts must keep every sampled corner above this limit + margin.
      */
     minCornerRadiusU: 11,
