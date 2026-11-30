@@ -20,6 +20,13 @@ RUN npm run build
 # --- Runtime stage: unprivileged nginx ------------------------------------------
 FROM nginxinc/nginx-unprivileged:1.31.7-alpine3.24
 
+# Pull Alpine security fixes published after the base tag was last rebuilt
+# (CVE-2026-111497 in brotli-libs at release time; the CI Trivy gate fails on
+# fixed CRITICALs). Then drop back to the base image's UID 101.
+USER 0
+RUN apk upgrade --no-cache
+USER 101
+
 # Static assets; nginx serves /usr/share/nginx/html by default.
 COPY --from=build /app/dist/ /usr/share/nginx/html/
 
