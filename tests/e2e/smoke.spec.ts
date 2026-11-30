@@ -431,3 +431,53 @@ test('no console errors during startup and menu navigation', async ({ page }) =>
   await page.waitForTimeout(1_000);
   expect(errors).toEqual([]);
 });
+
+/**
+ * M16 race-only DOM cleanup: kart name labels, the rescue fade and the
+ * F4 debug readout belong to a running race and must not linger over
+ * menus or results screens when the race ends or is quit. Rendering
+ * keeps running behind those screens, so the tests assert visibility
+ * (not just removal) - a regression would re-show the labels while the
+ * results screen animates.
+ */
+test('quitting a race leaves no race-only DOM over the menu (M16)', async ({ page }) => {
+  await startSingleRace(page);
+
+  // The label elements exist for every kart before quitting (karts are
+  // added at race start); make the failure mode non-vacuous.
+  const labels = page.locator('.kart-label');
+  expect(await labels.count()).toBeGreaterThan(0);
+
+  // Turn the F4 debug overlay on: its DOM readout is race-only too.
+  await press(page, 'F4');
+  await expect(page.locator('.debug-readout')).toBeVisible();
+
+  // Pause -> Quit to Menu (3rd action).
+  await press(page, 'Escape');
+  await expect(page.locator('.pause-overlay')).toBeVisible();
+  await press(page, 'ArrowDown');
+  await press(page, 'ArrowDown');
+  await press(page, 'Enter');
+
+  await expect(page.locator('.screen-menu')).toBeVisible();
+  // All labels hidden (multi-element locator: assert the visible count).
+  await expect(page.locator('.kart-label:visible')).toHaveCount(0);
+  await expect(page.locator('.race-fade')).toBeHidden();
+  await expect(page.locator('.debug-readout')).toBeHidden();
+  await expect(page.locator('.hud')).toHaveClass(/hidden/);
+});
+
+test('finishing a race hides race-only DOM behind the results (M16)', async ({ page }) => {
+  await startSingleRace(page);
+
+  const labels = page.locator('.kart-label');
+  expect(await labels.count()).toBeGreaterThan(0);
+
+  // Dev-only hook: force the finish instead of driving 3 laps.
+  await page.evaluate(() => window.__game?.debugFinishRace());
+  await expect(page.locator('.results')).toBeVisible();
+
+  await expect(page.locator('.kart-label:visible')).toHaveCount(0);
+  await expect(page.locator('.race-fade')).toBeHidden();
+  await expect(page.locator('.hud')).toHaveClass(/hidden/);
+});

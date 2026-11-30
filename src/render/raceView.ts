@@ -47,7 +47,8 @@ const LABEL_RANGE = 32;
 export class RaceView {
   private readonly renderer: Renderer;
   private readonly chaseCamera: ChaseCamera;
-  private readonly debug: DebugOverlay;
+  /** F4 overlay; null unless dev tools are enabled (REVIEW M-2). */
+  private readonly debug: DebugOverlay | null;
   /** Committed asset bundle (M15); null stays procedural. */
   private readonly assets: AssetLibrary | null;
   private readonly visuals: KartVisual[] = [];
@@ -72,6 +73,11 @@ export class RaceView {
   private readonly labelVec = new THREE.Vector3();
   /** Full-screen fade while the player is being rescued (M9). */
   private readonly fadeEl: HTMLDivElement;
+  /**
+   * Whether race-only DOM (name labels, rescue fade) may show (M16):
+   * false once a race ends or is quit, so nothing lingers over menus.
+   */
+  private raceDomVisible = true;
   private readonly beamGeometry = new THREE.CylinderGeometry(0.9, 0.9, 24, 10, 1, true);
   private readonly beamMaterial = new THREE.MeshBasicMaterial({
     color: 0x4dd8ff,
@@ -153,15 +159,21 @@ export class RaceView {
     roughness: 0.8,
   });
 
-  constructor(container: HTMLElement, assets?: AssetLibrary) {
+  constructor(
+    container: HTMLElement,
+    assets?: AssetLibrary,
+    /** Construct the F4 overlay at all (dev tools / ?debug, REVIEW M-2). */
+    debugTools = false,
+  ) {
     this.container = container;
     this.assets = assets ?? null;
     this.renderer = new Renderer(container, assets ?? null);
     this.chaseCamera = new ChaseCamera(this.renderer.camera);
-    this.debug = new DebugOverlay(container);
-    this.renderer.add(this.debug.group);
+    this.debug = debugTools ? new DebugOverlay(container) : null;
+    if (this.debug) this.renderer.add(this.debug.group);
 
     this.fadeEl = document.createElement('div');
+    this.fadeEl.className = 'race-fade';
     this.fadeEl.style.cssText = [
       'position:absolute',
       'inset:0',
@@ -171,6 +183,22 @@ export class RaceView {
       'z-index:30',
     ].join(';');
     container.appendChild(this.fadeEl);
+  }
+
+  /**
+   * M16: race-only DOM (kart name labels, the rescue fade, the debug
+   * readout) must leave with the race. Game calls this with false when
+   * a race ends, is quit or moves to standings/podium, and with true
+   * when the next race starts. Rendering continues behind results
+   * screens, so updateLabels/render also honour the flag.
+   */
+  setRaceDomVisible(visible: boolean): void {
+    this.raceDomVisible = visible;
+    this.fadeEl.style.display = visible ? '' : 'none';
+    if (!visible) {
+      for (const visual of this.visuals) visual.label.style.display = 'none';
+      this.debug?.hide();
+    }
   }
 
   /** Build and add all track meshes for a track definition. */
@@ -187,7 +215,7 @@ export class RaceView {
     this.renderer.add(this.trackGroup);
     this.sky = createSky(def.theme, def.scenery ?? 'forest');
     this.renderer.add(this.sky.group);
-    this.debug.loadTrack(spline, this.surface);
+    this.debug?.loadTrack(spline, this.surface);
 
     // Ambient sand drifts around the camera on desert tracks (Phase D).
     if (this.sceneryStyle === 'desert' && CONFIG.particles.ambientSandCount > 0) {
@@ -258,7 +286,7 @@ export class RaceView {
     }
     this.visuals.length = 0;
     this.kartColors = [];
-    this.debug.setKartColors(this.kartColors);
+    this.debug?.setKartColors(this.kartColors);
   }
 
   /**
@@ -290,7 +318,7 @@ export class RaceView {
     this.container.appendChild(label);
     this.visuals.push({ model, sparks, particles, shield, beam, label, prevFalling: false });
     this.kartColors = [...this.kartColors, color];
-    this.debug.setKartColors(this.kartColors);
+    this.debug?.setKartColors(this.kartColors);
   }
 
   /** Snap the camera behind a kart (race start / restart). */
@@ -300,6 +328,7 @@ export class RaceView {
 
   /** F4: toggle the M9 debug overlay. Returns the new visibility. */
   toggleDebug(): boolean {
+    if (!this.debug) return false;
     return this.debug.toggle();
   }
 
@@ -502,8 +531,10 @@ export class RaceView {
     }
 
     // Full-screen fade across the player's rescue beat (M9): dark in fast,
-    // hold, dark out fast.
-    this.fadeEl.style.opacity = player.respawning ? this.fadeAmount(player).toFixed(3) : '0';
+    // hold, dark out fast. Suppressed entirely once the race's DOM is
+    // retired (M16) so a quit mid-rescue cannot leave the screen dark.
+    this.fadeEl.style.opacity =
+      this.raceDomVisible && player.respawning ? this.fadeAmount(player).toFixed(3) : '0';
 
     const s = player.renderState(alpha);
     this.renderer.updateShadowTarget(s.x, s.z);
@@ -529,7 +560,7 @@ export class RaceView {
     animate?.(this.clock, frameDt);
 
     this.renderer.tickPerformance(frameDt);
-    this.debug.update(karts, player, telemetry);
+    this.debug?.update(karts, player, telemetry);
     this.updateLabels(karts, player);
     this.ambientSand?.update(frameDt, camera);
     this.renderer.render(frameDt);
@@ -539,9 +570,12 @@ export class RaceView {
    * Project short name labels above nearby AI karts (M14): a DOM element
    * per kart, shown while within LABEL_RANGE of the player, on screen and
    * in front of the camera, fading out with distance. Called after the
-   * chase camera update so labels track the rendered view.
+   * chase camera update so labels track the rendered view. M16: while
+   * the race DOM is retired (results, menus), labels stay hidden even
+   * though rendering continues behind the overlay.
    */
   private updateLabels(karts: readonly Kart[], player: Kart): void {
+    if (!this.raceDomVisible) return;
     const camera = this.renderer.camera;
     const width = this.container.clientWidth;
     const height = this.container.clientHeight;
@@ -608,7 +642,7 @@ export class RaceView {
     this.gateClosedMaterial.dispose();
     this.gateOpenMaterial.dispose();
     this.fadeEl.remove();
-    this.debug.dispose();
+    this.debug?.dispose();
     this.renderer.dispose();
   }
 

@@ -9,6 +9,7 @@ import {
 import type { Spline } from '../track/spline';
 import type { TrackDef, TrackTheme } from '../track/TrackDef';
 import { makeLogoTexture } from './logo';
+import { makeCanvasTexture } from './canvasTexture';
 import { bannerTextBox, fitFontPx, type MeasureText } from './textfit';
 
 /**
@@ -170,8 +171,7 @@ function makeBannerTexture(
     else if (style === 'rock') drawRockBanner(ctx, w, h, text, box);
     else drawNeonBanner(ctx, w, h, text, cssColor(accent), box);
   }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
+  const texture = makeCanvasTexture(canvas);
   texture.anisotropy = 4;
   if (wide) texture.wrapS = THREE.RepeatWrapping;
   return texture;

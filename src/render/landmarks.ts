@@ -428,7 +428,9 @@ function buildPlatforms(
   const edgeMat = new THREE.MeshStandardMaterial({
     color: theme.accentColor,
     emissive: theme.accentColor,
-    emissiveIntensity: 1.8,
+    // M16: still above the bloom threshold (neon edges should glow) but
+    // gentler than the old 1.8, which read as glare on Neon Skyway.
+    emissiveIntensity: 1.4,
     roughness: 0.5,
   });
   for (const p of plan.platforms) {
@@ -450,7 +452,8 @@ function buildPlatforms(
         new THREE.MeshStandardMaterial({
           color: 0xff5040,
           emissive: 0xff5040,
-          emissiveIntensity: 2,
+          // M16: small blinking light - still blooms, less glare.
+          emissiveIntensity: 1.6,
         }),
       );
       beacon.position.y = g.thickness / 2 + 2.3;

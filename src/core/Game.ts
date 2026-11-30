@@ -20,6 +20,7 @@ import { AudioSystem } from '../audio/system';
 import { Music } from '../audio/music';
 import { Sfx } from '../audio/sfx';
 import { loadAudioSettings, saveAudioSettings, type AudioSettings } from '../audio/settings';
+import { log } from './log';
 import {
   isGraphicsQuality,
   loadGraphicsSettings,
@@ -122,6 +123,8 @@ export class Game {
   private raceCount = 0;
   /** Dev-only: the player kart is AI-driven (M8 full-GP soak test). */
   private autopilot = false;
+  /** Dev tools (F4 overlay) enabled: DEV build or ?debug (REVIEW M-2). */
+  private readonly debugTools: boolean;
 
   // --- Grand Prix state ----------------------------------------------------
   private gp: GrandPrix | null = null;
@@ -143,19 +146,25 @@ export class Game {
   private readonly onAnyKey = (event: Event): void => {
     this.sfx.unlock();
     // F4 toggles the M9 debug overlay (read-only view of sim state).
-    if ((event as KeyboardEvent).code === 'F4') {
+    // Dev-only (REVIEW M-2): the overlay is not even constructed unless
+    // dev tools are enabled (import.meta.env.DEV or ?debug).
+    if (this.debugTools && (event as KeyboardEvent).code === 'F4') {
       const on = this.view.toggleDebug();
-      console.info(`[game] debug overlay ${on ? 'on' : 'off'}`);
+      log(`[game] debug overlay ${on ? 'on' : 'off'}`);
     }
     // F3 toggles the M8 FPS readout (M15 key binding).
     if ((event as KeyboardEvent).code === 'F3') {
       const on = this.hud.toggleFps();
-      console.info(`[game] fps readout ${on ? 'on' : 'off'}`);
+      log(`[game] fps readout ${on ? 'on' : 'off'}`);
     }
   };
 
   constructor(container: HTMLElement, assets?: AssetLibrary) {
-    this.view = new RaceView(container, assets ?? undefined);
+    // REVIEW M-2: the F4 overlay (and its DOM readout) only exists in
+    // dev builds or when the ?debug query flag opts a prod build in.
+    this.debugTools =
+      import.meta.env.DEV || new URLSearchParams(window.location.search).has('debug');
+    this.view = new RaceView(container, assets ?? undefined, this.debugTools);
 
     this.audioSettings = loadAudioSettings();
     this.audio = new AudioSystem(this.audioSettings);
@@ -187,7 +196,7 @@ export class Game {
     this.input.attach();
     window.addEventListener('blur', this.onBlur);
     window.addEventListener('keydown', this.onAnyKey);
-    console.info('[game] state -> title');
+    log('[game] state -> title');
   }
 
   /**
@@ -764,6 +773,9 @@ export class Game {
 
     this.prevSpinning = false;
     this.prevLap = 0;
+    // M16: race-only DOM (labels, rescue fade, debug readout) returns
+    // with the new race; it was retired when the previous one ended.
+    this.view.setRaceDomVisible(true);
     // Stop the previous race's music so the track song (and its tempo)
     // restarts fresh even when retrying the same track.
     this.music.stop(0.05);
@@ -780,7 +792,7 @@ export class Game {
     this.hud.show(true);
     this.setState('countdown');
     this.view.snapBehind(this.player.renderState(1));
-    console.info(`[game] state -> countdown (track: ${def.name}, mode: ${this.mode})`);
+    log(`[game] state -> countdown (track: ${def.name}, mode: ${this.mode})`);
   }
 
   /** Single Race grid: player at its fixed slot, AI in roster order. */
@@ -822,6 +834,9 @@ export class Game {
     this.results.hide();
     this.gpScreens.hide();
     this.hud.show(false);
+    // M16: quit path - retire every race-only DOM element (kart name
+    // labels, rescue fade, debug readout) before the menu shows.
+    this.view.setRaceDomVisible(false);
     this.gp = null;
     this.mainMenu.show();
     this.setState('menu');
@@ -876,14 +891,16 @@ export class Game {
 
     if (gp.finished) {
       this.hud.show(false);
+      this.view.setRaceDomVisible(false);
       this.gpScreens.showPodium(rows);
       this.setState('podium');
     } else {
       this.hud.show(false);
+      this.view.setRaceDomVisible(false);
       this.gpScreens.showStandings(rows, gp.raceIndex, gp.totalRaces);
       this.setState('gpStandings');
     }
-    console.info(`[game] gp race ${gp.raceIndex}/${gp.totalRaces} recorded`);
+    log(`[game] gp race ${gp.raceIndex}/${gp.totalRaces} recorded`);
   }
 
   private showResults(): void {
@@ -894,6 +911,11 @@ export class Game {
     const state = this.race!.stateOf(this.player);
     const standing = this.race!.standings(this.karts).find((row) => row.kart === this.player)!;
     this.lastPlayerPosition = standing.position;
+    // M16: the race is over - hide the HUD and retire the race-only DOM
+    // (labels/fade) even though the 3D scene keeps animating behind the
+    // results overlay.
+    this.hud.show(false);
+    this.view.setRaceDomVisible(false);
     this.results.show({
       position: standing.position,
       totalKarts: this.karts.length,
@@ -903,7 +925,7 @@ export class Game {
       newRecord,
     });
     this.setState('results');
-    console.info('[game] state -> results');
+    log('[game] state -> results');
   }
 
   /** Store the player's best lap of this race; true when it is a record. */
@@ -1076,7 +1098,7 @@ export class Game {
 
   private setState(state: GameState): void {
     this.state = state;
-    console.info(`[game] state -> ${state}`);
+    log(`[game] state -> ${state}`);
   }
 
   private updateHud(): void {
@@ -1115,12 +1137,12 @@ export class Game {
       this.setState('paused');
     } else {
       this.state = this.prePauseState;
-      console.info(`[game] state -> ${this.state} (resumed)`);
+      log(`[game] state -> ${this.state} (resumed)`);
     }
     this.input.clear();
     this.pause.setVisible(paused);
     this.audio.setSuspended(paused);
-    console.info(`[game] ${paused ? 'paused' : 'resumed'}`);
+    log(`[game] ${paused ? 'paused' : 'resumed'}`);
   }
 
   /** State to restore when unpausing (countdown or racing). */

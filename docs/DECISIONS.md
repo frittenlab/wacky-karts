@@ -1260,3 +1260,47 @@ position, totalKarts)` computes `frac = (pos-1)/(karts-1)` and draws
   three.js is needed upfront; Vite warns above 500 kB.
   **Decision:** Raise `build.chunkSizeWarningLimit` to 900 in vite.config.ts
   rather than code-splitting a dependency the first frame already needs.
+
+- **Context:** M16 colours looked washed out, but three r187 only applies
+  tone mapping and output colour-space conversion when rendering to the
+  default framebuffer; into the composer's HalfFloat target the scene
+  stays linear HDR and the OutputPass converts exactly once. The
+  pipeline was structurally correct.
+  **Decision:** The wash-out was tuning, not double conversion: night
+  bloom ran at strength 0.9 with a 0.85 threshold on linear HDR
+  luminance, so whole lit surfaces bloomed. Bloom thresholds now sit at
+  or above 1.0 (only true HDR emissives bloom) and per-track exposure /
+  bloom strength / threshold live in `CONFIG.graphics.trackLook`
+  (`trackLookFor()` resolves the `default` fallback once, because
+  `noUncheckedIndexedAccess` makes direct indexing `| undefined`).
+
+- **Context:** The bloom pass is built once per pipeline, but the
+  pipeline only rebuilds on quality or resize changes, so per-track
+  bloom values set in `setTheme()` would not reach an existing pass.
+  **Decision:** Renderer keeps a `bloomPass` reference and retunes the
+  live instance's `strength`/`threshold` in `setTheme()`; UnrealBloomPass
+  re-syncs its uniforms from those public fields every render.
+
+- **Context:** Race-only DOM (kart name labels, rescue fade, debug
+  readout) lingered over menus because `RaceView` and its kart visuals
+  live for the page lifetime and rendering continues behind results
+  screens.
+  **Decision:** `RaceView.setRaceDomVisible(false)` hides the elements
+  and gates the per-frame `updateLabels()`/fade code with a flag (a
+  hidden element would otherwise be re-shown next frame). Game calls it
+  false in `showResults()`, `finishGpRace()` and `gotoMenu()`, true in
+  `beginRace()`. `showResults()` also hides the HUD, which it previously
+  left visible behind the results overlay.
+
+- **Context:** REVIEW M-2 asked for the F4 overlay to be dev-only, but
+  the `DebugOverlay` class is referenced by `RaceView` either way, so it
+  stays in the production bundle.
+  **Decision:** The overlay (and its DOM readout) is only _constructed_
+  when `import.meta.env.DEV` or `?debug` is set; the flag is also what
+  gates the F4 key handler. Dead code in the bundle, zero runtime cost.
+
+- **Context:** REVIEW M-4 asked for dev-only logging without shipping
+  `console.info` calls.
+  **Decision:** `src/core/log.ts` exports `log()`, a no-op unless
+  `import.meta.env.DEV`; Vite constant-folds the branch in production
+  builds (verified: no `console.info` in the built bundle).

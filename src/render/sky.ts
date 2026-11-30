@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
+import { makeCanvasTexture } from './canvasTexture';
 import type { SceneryStyle, TrackTheme } from '../track/TrackDef';
 
 /**
@@ -124,8 +125,7 @@ export function createSky(theme: TrackTheme, style: SceneryStyle): SkyHandles {
         mctx.fill();
       }
     }
-    const moonTex = track(new THREE.CanvasTexture(moonCanvas));
-    moonTex.colorSpace = THREE.SRGBColorSpace;
+    const moonTex = track(makeCanvasTexture(moonCanvas));
     const moon = new THREE.Mesh(
       track(new THREE.CircleGeometry(sky.moonDiscRadiusU, 24)),
       track(
@@ -186,8 +186,7 @@ export function createSky(theme: TrackTheme, style: SceneryStyle): SkyHandles {
       hctx.fillStyle = grad;
       hctx.fillRect(0, 0, 128, 128);
     }
-    const haloTex = track(new THREE.CanvasTexture(haloCanvas));
-    haloTex.colorSpace = THREE.SRGBColorSpace;
+    const haloTex = track(makeCanvasTexture(haloCanvas));
     const halo = new THREE.Sprite(
       track(
         new THREE.SpriteMaterial({
@@ -347,8 +346,7 @@ export function createSky(theme: TrackTheme, style: SceneryStyle): SkyHandles {
         }
       }
     }
-    const windowTex = track(new THREE.CanvasTexture(windowCanvas));
-    windowTex.colorSpace = THREE.SRGBColorSpace;
+    const windowTex = track(makeCanvasTexture(windowCanvas));
     windowTex.magFilter = THREE.NearestFilter;
     const geo = track(new THREE.BoxGeometry(1, 1, 1));
     const mat = track(
@@ -356,7 +354,10 @@ export function createSky(theme: TrackTheme, style: SceneryStyle): SkyHandles {
         color: 0x0a0c16,
         emissive: 0xffffff,
         emissiveMap: windowTex,
-        emissiveIntensity: 1.1,
+        // M16: the window grid covers whole tower faces; keep it below
+        // the bloom threshold so the skyline reads as lit windows
+        // instead of a glowing wall (Neon Skyway glare fix).
+        emissiveIntensity: 0.7,
         roughness: 0.6,
         fog: false,
       }),
@@ -420,7 +421,8 @@ export function createSky(theme: TrackTheme, style: SceneryStyle): SkyHandles {
       new THREE.MeshStandardMaterial({
         color: 0x11131e,
         emissive: theme.accentColor,
-        emissiveIntensity: 1.6,
+        // M16: glowing traffic, trimmed from 1.6 with the bloom retune.
+        emissiveIntensity: 1.3,
         fog: false,
       }),
     );

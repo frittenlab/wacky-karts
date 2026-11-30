@@ -241,7 +241,8 @@ export function buildScenery(
           flatShading: true,
           roughness: 0.9,
           emissive: emissive ? theme.accentColor : 0x000000,
-          emissiveIntensity: emissive ? (theme.night ? 1.4 : 0.6) : 0,
+          // M16: trimmed with the Neon Skyway bloom retune (1.4 before).
+          emissiveIntensity: emissive ? (theme.night ? 1.2 : 0.6) : 0,
         });
       const mesh = new THREE.InstancedMesh(spec.geometry, material, buckets[v]!.length);
       mesh.castShadow = true;

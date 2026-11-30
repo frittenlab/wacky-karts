@@ -1,5 +1,6 @@
-import * as THREE from 'three';
+import type * as THREE from 'three';
 import { GAME_TITLE } from '../config';
+import { makeCanvasTexture } from './canvasTexture';
 import { logoLayout, type MeasureChar } from './textfit';
 
 /**
@@ -124,8 +125,7 @@ export function makeLogoTexture(width = 768, height = 240): THREE.CanvasTexture 
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (ctx) drawGameLogo(ctx, width, height);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
+  const texture = makeCanvasTexture(canvas);
   texture.anisotropy = 4;
   return texture;
 }

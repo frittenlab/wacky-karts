@@ -26,12 +26,25 @@ import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { clone as cloneForAnimation } from 'three/addons/utils/SkeletonUtils.js';
 import { MeshoptDecoder } from 'meshoptimizer/decoder';
 import { CONFIG } from '../config';
+import { log } from '../core/log';
 
 /** One PBR surface set (albedo/normal/roughness), KTX2-compressed. */
 export interface SurfaceTextureSet {
   map: THREE.Texture;
   normalMap: THREE.Texture;
   roughnessMap: THREE.Texture;
+}
+
+/**
+ * Colour-space tagging for a loaded PBR surface set (M16 colour
+ * pipeline): the albedo map is sRGB colour data; normal and roughness
+ * maps are data and must stay linear (NoColorSpace). Extracted as a
+ * function so tests can pin the contract.
+ */
+export function tagSurfaceSetColorSpaces(set: SurfaceTextureSet): void {
+  set.map.colorSpace = THREE.SRGBColorSpace;
+  set.normalMap.colorSpace = THREE.NoColorSpace;
+  set.roughnessMap.colorSpace = THREE.NoColorSpace;
 }
 
 /** A glTF template plus its (shareable) animation clips. */
@@ -92,7 +105,7 @@ export class AssetLibrary {
       if (!res.ok) throw new Error(`manifest.json -> HTTP ${res.status}`);
       this.manifest = (await res.json()) as AssetManifest;
     } catch (err) {
-      console.info('[assets] bundle unavailable, staying procedural:', err);
+      log('[assets] bundle unavailable, staying procedural:', err);
       return;
     }
     await Promise.all([
@@ -100,14 +113,14 @@ export class AssetLibrary {
       this.loadTextures().catch((err) => this.report('textures', err)),
       this.loadEnvironments().catch((err) => this.report('environments', err)),
     ]);
-    console.info(
+    log(
       `[assets] ready: ${this.models.size} models, ` +
         `${this.textureSets.size} texture sets, ${this.envByTrack.size} environments`,
     );
   }
 
   private report(subsystem: string, err: unknown): void {
-    console.info(`[assets] ${subsystem} failed, falling back for those:`, err);
+    log(`[assets] ${subsystem} failed, falling back for those:`, err);
   }
 
   // --- Models ---------------------------------------------------------------
@@ -132,7 +145,7 @@ export class AssetLibrary {
             this.models.set(key, { scene: gltf.scene, animations: gltf.animations });
           })
           .catch((err) => {
-            console.info(`[assets] model ${key} failed, skipping:`, err);
+            log(`[assets] model ${key} failed, skipping:`, err);
           }),
       );
     };
@@ -199,12 +212,13 @@ export class AssetLibrary {
           loader.loadAsync(`${base}/textures/${name}-normal.ktx2`),
           loader.loadAsync(`${base}/textures/${name}-roughness.ktx2`),
         ]);
-        map.colorSpace = THREE.SRGBColorSpace;
+        const set: SurfaceTextureSet = { map, normalMap, roughnessMap };
+        tagSurfaceSetColorSpaces(set);
         for (const tex of [map, normalMap, roughnessMap]) {
           tex.wrapS = THREE.RepeatWrapping;
           tex.wrapT = THREE.RepeatWrapping;
         }
-        this.textureSets.set(name, { map, normalMap, roughnessMap });
+        this.textureSets.set(name, set);
       });
       await Promise.all(jobs);
     } finally {

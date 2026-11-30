@@ -10,6 +10,7 @@ import { planGantry } from '../track/gantry';
 import { propGroundY } from '../track/scenery';
 import { planPillars } from '../track/solids';
 import { buildBanners } from './banners';
+import { makeCanvasTexture } from './canvasTexture';
 import { buildLandmarks } from './landmarks';
 import { makeLogoTexture } from './logo';
 import { createTrackSurfaces, type TrackSurfaces } from './materials';
@@ -595,11 +596,13 @@ function buildRoadway(
   wallL.name = 'wall';
   group.add(wallL);
 
-  // Dashed centre line (M9 readability; glowing on night tracks).
+  // Dashed centre line (M9 readability; glowing on night tracks). M16:
+  // intensity kept below the bloom threshold so the line reads as lit
+  // paint, not a blooming surface (Neon Skyway glare fix).
   const dashMat = new THREE.MeshStandardMaterial({
     color: theme.night ? theme.accentColor : 0xb8bcc6,
     emissive: theme.night ? theme.accentColor : 0x000000,
-    emissiveIntensity: theme.night ? 1.1 : 0,
+    emissiveIntensity: theme.night ? 0.8 : 0,
     roughness: 0.8,
     side: THREE.DoubleSide,
   });
@@ -610,7 +613,7 @@ function buildRoadway(
     const padMat = new THREE.MeshStandardMaterial({
       color: theme.accentColor,
       emissive: theme.accentColor,
-      emissiveIntensity: theme.night ? 1.2 : 0.55,
+      emissiveIntensity: theme.night ? 0.9 : 0.55,
       roughness: 0.6,
       side: THREE.DoubleSide,
     });
@@ -731,8 +734,7 @@ function makeCheckerTexture(dark: number): THREE.CanvasTexture {
     ctx.fillRect(0, 0, 32, 32);
     ctx.fillRect(32, 32, 32, 32);
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  const tex = makeCanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   return tex;
@@ -762,7 +764,7 @@ function buildGantry(
     color: theme.accentColor,
     roughness: 0.6,
     emissive: theme.night ? theme.accentColor : 0x000000,
-    emissiveIntensity: theme.night ? 1.0 : 0,
+    emissiveIntensity: theme.night ? 0.9 : 0,
   });
 
   const topY = plan.y + plan.crossbarHeight;

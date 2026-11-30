@@ -9,6 +9,29 @@
  */
 export const GAME_TITLE = 'Wacky Karts';
 
+/** Per-track colour grading (M16): ACES exposure + bloom tuning. */
+export interface TrackLook {
+  /** ACES-filmic tone-mapping exposure for this track. */
+  exposure: number;
+  /** UnrealBloomPass strength (0 = no visible bloom). */
+  bloomStrength: number;
+  /**
+   * Bloom threshold on the linear HDR buffer: at/above 1.0 only true
+   * HDR emissives (neon edges, signs) bloom, not lit surfaces.
+   */
+  bloomThreshold: number;
+}
+
+/**
+ * Colour grading of a track (M16): the track's own entry when it has
+ * one, else the `default` look. noUncheckedIndexedAccess makes direct
+ * indexing return `| undefined`, so the fallback lives here once.
+ */
+export function trackLookFor(trackId: string | undefined): TrackLook {
+  const looks = CONFIG.graphics.trackLook;
+  return (trackId !== undefined ? looks[trackId] : undefined) ?? looks.default!;
+}
+
 /** Difficulty preset shape (§4.6, M12); one per menu difficulty. */
 export interface AiDifficultyPreset {
   /** AI max-speed multiplier (M12: 0.88 / 0.97 / 1.06). */
@@ -935,8 +958,6 @@ export const CONFIG = {
    */
   graphics: {
     defaultQuality: 'medium',
-    /** ACES filmic exposure applied by the renderer (M15). */
-    toneMappingExposure: 1.05,
     presets: {
       low: {
         postFx: false,
@@ -970,8 +991,23 @@ export const CONFIG = {
         textureDetail: 'full',
       },
     },
-    /** UnrealBloomPass strength per track theme (0 disables the pass). */
-    bloomStrength: { day: 0.25, night: 0.9 },
+    /**
+     * Per-track colour grading (M16): ACES-filmic tone-mapping exposure
+     * plus UnrealBloom strength and luminance threshold, keyed by track
+     * id. `default` covers tracks without their own entry (and the
+     * pre-race state). The threshold works on the linear HDR buffer
+     * before the OutputPass: keeping it at/above 1.0 restricts bloom to
+     * emissive surfaces that exceed white (neon edges, signs, the sun)
+     * instead of washing out whole lit surfaces. Neon Skyway keeps a
+     * lower strength than the old global night value so its emissives
+     * read as glowing lines rather than glare.
+     */
+    trackLook: {
+      default: { exposure: 1.05, bloomStrength: 0.25, bloomThreshold: 0.95 },
+      'meadow-loop': { exposure: 1.0, bloomStrength: 0.2, bloomThreshold: 0.95 },
+      'dune-canyon': { exposure: 1.05, bloomStrength: 0.25, bloomThreshold: 0.95 },
+      'neon-skyway': { exposure: 1.0, bloomStrength: 0.45, bloomThreshold: 1.05 },
+    } as Record<string, TrackLook>,
     /** GTAO radius/distance scale relative to world units. */
     ssaoRadius: 0.5,
     /**

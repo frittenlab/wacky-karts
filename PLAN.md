@@ -742,6 +742,6 @@ Done when: first load transfers less than half as much as before, and the frame 
 - [x] M13 Scenery, sky, banners and rename to Wacky Karts
 - [x] M14 Characters and karts
 - [x] M15 Graphics upgrade
-- [ ] M16 Play-test fixes and visual polish
+- [x] M16 Play-test fixes and visual polish
 - [ ] M17 Test integrity
 - [ ] M18 Performance and load time

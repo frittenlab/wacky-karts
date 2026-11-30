@@ -66,6 +66,16 @@ export class DebugOverlay {
     return this.group.visible;
   }
 
+  /**
+   * Hide the overlay and its DOM readout (M16): the readout is a
+   * race-only element and must not linger over menus when a race ends
+   * or is quit while the overlay is on.
+   */
+  hide(): void {
+    this.group.visible = false;
+    this.readout.style.display = 'none';
+  }
+
   /** Rebuild the track geometry (lines, checkpoints, start line). */
   loadTrack(spline: Spline, surface: OffroadSurface = DECK_SURFACE): void {
     this.spline = spline;

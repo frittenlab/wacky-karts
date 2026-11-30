@@ -101,19 +101,12 @@ export class Hud {
   private fpsVisible = true;
 
   /**
-   * Minimap track segments in canvas coordinates, sorted by world height
-   * (M11): where the layout crosses itself - banked spirals, skyway
-   * bridges - the upper road draws over the lower one. Set once by
-   * setTrackPath.
+   * Offscreen minimap layer (REVIEW M-23): the static track polyline and
+   * start-line marker are drawn here once per track load (height-sorted
+   * so upper roadways draw over lower ones, M11); the per-frame draw is
+   * one drawImage plus the kart dots. Null until setTrackPath runs.
    */
-  private mapSegments: readonly {
-    ax: number;
-    ay: number;
-    bx: number;
-    by: number;
-  }[] = [];
-  /** Start-line marker in canvas coordinates (M11). */
-  private startDot: { x: number; y: number } | null = null;
+  private mapLayer: HTMLCanvasElement | null = null;
   private transform: MinimapTransform | null = null;
   private bannerText = '';
 
@@ -197,8 +190,32 @@ export class Hud {
     addPath(main, true);
     for (const branch of branches) addPath(branch, false);
     segments.sort((p, q) => p.y - q.y);
-    this.mapSegments = segments;
-    this.startDot = main.length > 0 ? this.worldToCanvas(main[0]!.x, main[0]!.z) : null;
+
+    // REVIEW M-23: bake the static polyline + start marker into an
+    // offscreen canvas once; drawMinimap then blits it per frame.
+    const layer = document.createElement('canvas');
+    layer.width = size;
+    layer.height = size;
+    const lctx = layer.getContext('2d');
+    if (lctx) {
+      lctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+      lctx.lineWidth = 5;
+      lctx.lineCap = 'round';
+      lctx.beginPath();
+      for (const seg of segments) {
+        lctx.moveTo(seg.ax, seg.ay);
+        lctx.lineTo(seg.bx, seg.by);
+      }
+      lctx.stroke();
+      if (main.length > 0) {
+        const start = this.worldToCanvas(main[0]!.x, main[0]!.z);
+        lctx.fillStyle = '#ffffff';
+        lctx.beginPath();
+        lctx.arc(start.x, start.y, 3, 0, Math.PI * 2);
+        lctx.fill();
+      }
+    }
+    this.mapLayer = layer;
     this.drawMinimap([]);
   }
 
@@ -301,27 +318,9 @@ export class Hud {
     const size = this.minimap.width;
     ctx.clearRect(0, 0, size, size);
 
-    // Track: height-sorted segments (M11) - lower roads first, so a bridge
-    // or banked spiral crossing draws the upper roadway on top.
-    if (this.mapSegments.length > 0) {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
-      ctx.lineWidth = 5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      for (const seg of this.mapSegments) {
-        ctx.moveTo(seg.ax, seg.ay);
-        ctx.lineTo(seg.bx, seg.by);
-      }
-      ctx.stroke();
-    }
-
-    // Start-line marker (M11).
-    if (this.startDot) {
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(this.startDot.x, this.startDot.y, 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    // Static track layer (REVIEW M-23): one blit instead of re-stroking
+    // the whole polyline every frame.
+    if (this.mapLayer) ctx.drawImage(this.mapLayer, 0, 0);
 
     for (const kart of karts) {
       const p = this.worldToCanvas(kart.x, kart.z);

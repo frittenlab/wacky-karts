@@ -6,7 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
-import { CONFIG } from '../config';
+import { CONFIG, trackLookFor } from '../config';
 import { FpsMonitor } from '../core/perf';
 import type { AssetLibrary } from './assets';
 import type { GraphicsSettings } from './graphicsSettings';
@@ -44,6 +44,25 @@ export class Renderer {
   private assets: AssetLibrary | null = null;
   private settings: GraphicsSettings | null = null;
   private theme: TrackTheme | null = null;
+  /**
+   * Bloom parameters of the current track look (M16); the default entry
+   * applies until setTheme() installs a track-specific one.
+   */
+  private bloom: { strength: number; threshold: number };
+  /** Light-space basis + shadow-map texel size for M-24 texel snapping. */
+  private readonly sunBasis = {
+    dir: new THREE.Vector3(),
+    right: new THREE.Vector3(),
+    up: new THREE.Vector3(),
+    texel: 1,
+  };
+  /** Scratch vectors for updateShadowTarget (no per-frame allocation). */
+  private readonly snapTarget = new THREE.Vector3();
+  /**
+   * Live bloom pass (M16): setTheme retunes strength/threshold per track
+   * without rebuilding the whole post-processing pipeline.
+   */
+  private bloomPass: UnrealBloomPass | null = null;
   private composer: EffectComposer | null = null;
   private fxaaPass: ShaderPass | null = null;
   /** M15 Phase D: Dune heat haze + boost radial blur (after OutputPass). */
@@ -69,7 +88,14 @@ export class Renderer {
     // M15: filmic tone mapping for the PBR look; the composer's OutputPass
     // applies the same mapping when post-processing is enabled.
     this.webgl.toneMapping = THREE.ACESFilmicToneMapping;
-    this.webgl.toneMappingExposure = CONFIG.graphics.toneMappingExposure;
+    // M16 colour pipeline: explicit sRGB output. Materials render linear
+    // HDR into the composer's targets (three only tone-maps/encodes when
+    // drawing to the canvas), and the OutputPass converts exactly once.
+    this.webgl.outputColorSpace = THREE.SRGBColorSpace;
+    const look = trackLookFor(undefined);
+    this.webgl.toneMappingExposure = look.exposure;
+    this.bloom = { strength: look.bloomStrength, threshold: look.bloomThreshold };
+    this.updateSunBasis();
     container.appendChild(this.webgl.domElement);
 
     this.scene.background = new THREE.Color(CONFIG.renderer.clearColor);
@@ -154,6 +180,7 @@ export class Renderer {
       this.sun.shadow.map?.dispose();
       this.sun.shadow.map = null;
       this.sun.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize);
+      this.updateSunBasis();
     }
 
     const newCap = Math.min(window.devicePixelRatio, preset.maxPixelRatio);
@@ -178,6 +205,7 @@ export class Renderer {
     this.fxaaPass = null;
     this.hazePass = null;
     this.blurPass = null;
+    this.bloomPass = null;
     const preset = this.quality;
     if (!preset.postFx) return;
 
@@ -195,11 +223,16 @@ export class Renderer {
     }
 
     if (preset.bloom) {
-      const night = this.theme?.night === true;
-      const strength = night
-        ? CONFIG.graphics.bloomStrength.night
-        : CONFIG.graphics.bloomStrength.day;
-      const bloom = new UnrealBloomPass(new THREE.Vector2(width, height), strength, 0.4, 0.85);
+      // M16: strength and threshold come from the current track look;
+      // the threshold sits at/above 1.0 on night tracks so only true
+      // HDR emissives (neon edges, signs) bloom, not lit surfaces.
+      const bloom = new UnrealBloomPass(
+        new THREE.Vector2(width, height),
+        this.bloom.strength,
+        0.4,
+        this.bloom.threshold,
+      );
+      this.bloomPass = bloom;
       composer.addPass(bloom);
     }
 
@@ -237,6 +270,18 @@ export class Renderer {
   setTheme(theme: TrackTheme, trackId?: string): void {
     this.theme = theme;
     this.scene.background = new THREE.Color(theme.skyColor);
+
+    // M16 per-track colour grading: exposure and bloom follow the track,
+    // not just the day/night split. The bloom pass persists across track
+    // loads, so retune the live instance too (pipeline rebuilds only on
+    // quality/resize changes).
+    const look = trackLookFor(trackId);
+    this.webgl.toneMappingExposure = look.exposure;
+    this.bloom = { strength: look.bloomStrength, threshold: look.bloomThreshold };
+    if (this.bloomPass) {
+      this.bloomPass.strength = look.bloomStrength;
+      this.bloomPass.threshold = look.bloomThreshold;
+    }
     // Exponential fog (M15): density calibrated so the factor reaches ~95%
     // at the theme's fogFar, keeping the tuned per-track visibility range
     // while the falloff rolls off naturally into the horizon.
@@ -309,11 +354,45 @@ export class Renderer {
     this.scene.remove(object);
   }
 
-  /** Keep the shadow box centered on the player. */
-  updateShadowTarget(x: number, z: number): void {
+  /**
+   * Cache the light-space basis and shadow-map texel size used by
+   * updateShadowTarget (REVIEW M-24). The sun offset is constant, so the
+   * basis only changes with the shadow map size (quality presets).
+   */
+  private updateSunBasis(): void {
     const o = CONFIG.renderer.sunOffset;
-    this.sun.position.set(x + o.x, o.y, z + o.z);
-    this.sun.target.position.set(x, 0, z);
+    const dir = new THREE.Vector3(o.x, o.y, o.z).normalize();
+    const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), dir);
+    // Guard a near-vertical sun (no tuned track has one).
+    if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+    else right.normalize();
+    const up = new THREE.Vector3().crossVectors(dir, right).normalize();
+    this.sunBasis.dir.copy(dir);
+    this.sunBasis.right.copy(right);
+    this.sunBasis.up.copy(up);
+    this.sunBasis.texel = (CONFIG.renderer.shadowArea * 2) / this.shadowMapSize;
+  }
+
+  /**
+   * Keep the shadow box centered on the player, snapped to whole
+   * shadow-map texels in light space (REVIEW M-24): quantising the two
+   * ortho-camera axes stops shadow edges from shimmering while the box
+   * follows the kart. The component along the light direction is kept
+   * exact so the near/far window does not drift.
+   */
+  updateShadowTarget(x: number, z: number): void {
+    const b = this.sunBasis;
+    const p = this.snapTarget.set(x, 0, z);
+    const along = p.dot(b.dir);
+    const a = Math.round(p.dot(b.right) / b.texel) * b.texel;
+    const c = Math.round(p.dot(b.up) / b.texel) * b.texel;
+    p.set(0, 0, 0)
+      .addScaledVector(b.right, a)
+      .addScaledVector(b.up, c)
+      .addScaledVector(b.dir, along);
+    const o = CONFIG.renderer.sunOffset;
+    this.sun.position.set(p.x + o.x, p.y + o.y, p.z + o.z);
+    this.sun.target.position.copy(p);
     this.sun.target.updateMatrixWorld();
   }
 

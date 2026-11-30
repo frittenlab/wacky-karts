@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
+import { makeCanvasTexture } from './canvasTexture';
 
 /**
  * M15 Phase D ambient particles (PLAN.md §7 M15): off-road dust kicked
@@ -31,8 +32,7 @@ function getSprite(): THREE.Texture {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 64, 64);
   }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
+  const texture = makeCanvasTexture(canvas);
   spriteTexture = texture;
   return texture;
 }
