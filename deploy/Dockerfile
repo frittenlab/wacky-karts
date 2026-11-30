@@ -6,7 +6,10 @@
 # and writes only to /tmp, so the image works under OpenShift restricted-v2.
 
 # --- Build stage: compile the production bundle --------------------------------
-FROM node:22.23.5-alpine3.24 AS build
+# The bundle is platform-independent static files, so this stage always runs
+# on the native build platform: multi-arch builds then compile once instead
+# of running npm/Node under QEMU (which crashed with SIGILL on arm64).
+FROM --platform=$BUILDPLATFORM node:22.23.5-alpine3.24 AS build
 WORKDIR /app
 
 # Dependencies first for layer caching.
