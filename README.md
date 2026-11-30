@@ -1,16 +1,36 @@
 # Wacky Karts
 
-A single-player 3D kart racing game for the browser, in the spirit of the
-classics but 100% original: no licensed names, characters or assets. Everything
-(textures, sounds, tracks) is generated procedurally in code, so the game runs
-from a tiny static-file container and works in an air-gapped cluster.
+![Wacky Karts](docs/screenshot.png)
 
-Built with TypeScript + Three.js + Vite, deployed with a Helm chart that is
-compliant with the Kubernetes `restricted` Pod Security Standard (and OpenShift
-`restricted-v2`).
+[![CI](https://github.com/frittenlab/wacky-karts/actions/workflows/ci.yml/badge.svg)](https://github.com/frittenlab/wacky-karts/actions/workflows/ci.yml)
 
-See [PLAN.md](PLAN.md) for the full design and [docs/DECISIONS.md](docs/DECISIONS.md)
-for the decision log.
+A single-player 3D kart racing game for the browser, in the spirit of the classics
+but 100% original: no licensed names, characters or assets. Three tracks, eight
+characters, four karts, Grand Prix and single races, items, drifting and 8-bit music.
+
+The tracks, music and sound effects are generated in code. Models and textures are
+free CC0 assets bundled with the game (see [ASSETS.md](ASSETS.md)). Nothing is loaded
+from the internet at runtime, so it works in an air-gapped cluster.
+
+Built with TypeScript, Three.js and Vite, and deployed as a static-file container
+with a Helm chart that complies with the Kubernetes `restricted` Pod Security Standard
+(and OpenShift `restricted-v2`).
+
+## Built by an AI agent
+
+Almost all of the code, tests and deployment files were written by **GLM-5.3**, a
+self-hosted open-weight model, running in the **opencode** coding agent on
+**vLLM / OpenShift AI** (8× H200). **Claude** helped write and refine the plan and
+steer the fix rounds. The human planned, play-tested and reviewed, but wrote no game
+code.
+
+The game was built milestone by milestone from [`PLAN.md`](PLAN.md), with lint,
+typecheck, 435 unit tests, Playwright smoke tests and Helm checks as gates after every
+step. Read the full story, including what went wrong and what we learned:
+**[How Wacky Karts was built](docs/HOW-IT-WAS-BUILT.md)**.
+
+The decision log, including the root cause of every bug fixed, is in
+[docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## Requirements
 
@@ -33,12 +53,18 @@ npm run dev        # dev server at http://localhost:5173
 make check         # lint + typecheck + test + build + hadolint + helm gates
 make lint          # eslint + prettier --check
 make test          # vitest (unit + AI field simulation)
+npm run test:fast  # unit tests only (skips the ~9 min AI simulations)
+npm run test:sim   # the slow AI simulations (m12-difficulty, ai-sim, m14-balance, M11 races)
 make build         # vite build
 npm run smoke      # headless Playwright smoke suite (menus, race, items, GP flow)
 npm run smoke:gp   # full-GP soak: 3 complete AI-driven races, no console errors (~4 min)
 make image         # build the container image (nerdctl)
 make image-test    # run the image and check /healthz + /
 ```
+
+CI runs the same gates on every push and pull request, plus the slow
+simulation tests and a multi-arch image build on main and version tags
+(see the badge at the top).
 
 ## Controls
 
@@ -138,6 +164,30 @@ podman run -p 8080:8080 wacky-karts:dev
 curl http://localhost:8080/healthz   # -> ok
 ```
 
+### Run the published image
+
+CI publishes the image to `ghcr.io/frittenlab/wacky-karts`: a `sha-<short>`
+tag on every build, `latest` on main, and `1.2.3` / `1.2` semver tags when a
+`v*` git tag is pushed. The package is linked to this repository via its
+`org.opencontainers.image.source` label.
+
+```sh
+docker run --rm -p 8080:8080 ghcr.io/frittenlab/wacky-karts:latest
+# or: podman run --rm -p 8080:8080 ghcr.io/frittenlab/wacky-karts:latest
+curl http://localhost:8080/healthz   # -> ok
+```
+
+The OpenShift `restricted-v2` simulation from `make image-test` works the
+same against the published image — arbitrary UID, read-only root filesystem,
+`/tmp` on a tmpfs:
+
+```sh
+docker run --rm -p 8080:8080 \
+  --user 1000680000:0 --read-only --tmpfs /tmp \
+  ghcr.io/frittenlab/wacky-karts:latest
+curl http://localhost:8080/healthz   # -> ok
+```
+
 ### Helm chart
 
 `deploy/helm/wacky-karts/` deploys a Deployment (probes on `/healthz`,
@@ -152,11 +202,13 @@ make validate     # helm template + kubeconform -strict (all variants)
 ```
 
 Example install (no cluster access happens from this repo - validate
-offline only):
+offline only). The chart pulls the published GHCR image by default
+(`ghcr.io/frittenlab/wacky-karts`, tag = the chart `appVersion`), so no
+image overrides are needed; `--set image.tag=sha-<short>` runs a specific
+CI build instead:
 
 ```sh
 helm upgrade --install wacky-karts deploy/helm/wacky-karts \
-  --set image.repository=quay.io/<you>/wacky-karts \
   --set route.enabled=true \
   -n wacky-karts --create-namespace
 kubectl port-forward svc/wacky-karts 8080:8080 -n wacky-karts

@@ -1,0 +1,154 @@
+# Wacky Karts CI (PLAN.md §5.4, §6 quality gates, §2 deployment).
+#
+# Gates and the fast unit tests run on every push and pull request. The slow
+# AI simulation tests (~9 min) and the image push run only on pushes to main
+# and v* tags; pull requests build the image but never push it. The image job
+# treats a skipped test-sim (off main/tags) the same as green, and its
+# metadata step keeps the semver flavor from auto-tagging latest on v*
+# releases (latest is main-only, via the explicit raw tag). All third-party
+# actions are pinned to full commit SHAs with the version in a trailing
+# comment; base image and tool versions match the local Makefile gates and
+# deploy/Dockerfile.
+
+name: ci
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+    branches: ['**']
+
+# Least privilege; the image job widens this to packages: write.
+permissions:
+  contents: read
+
+env:
+  # The repository name is already lowercase, as GHCR requires.
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  gates:
+    name: lint / typecheck / build / hadolint / helm / kubeconform
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.23.5 # matches the Dockerfile build stage
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0 (hadolint 2.15.1)
+        with:
+          dockerfile: deploy/Dockerfile
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2 # matches the local dev version
+      - name: Install kubeconform v0.8.0 (matches the local version)
+        run: |
+          set -euo pipefail
+          base=https://github.com/yannh/kubeconform/releases/download
+          curl -fsSL "$base/v0.8.0/kubeconform-linux-amd64.tar.gz" | tar -xz kubeconform
+          install -m 0755 kubeconform /usr/local/bin/kubeconform
+      - run: make helm-lint
+      - run: make validate
+
+  test-fast:
+    name: unit tests (fast)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.23.5
+          cache: npm
+      - run: npm ci
+      - run: npm run test:fast
+
+  test-sim:
+    name: unit tests (slow AI simulations, main and v* tags only)
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.23.5
+          cache: npm
+      - run: npm ci
+      - run: npm run test:sim
+
+  image:
+    name: build and push image
+    needs: [gates, test-fast, test-sim]
+    if: >-
+      !cancelled() &&
+      needs.gates.result == 'success' &&
+      needs.test-fast.result == 'success' &&
+      needs.test-sim.result != 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up QEMU (cross-build linux/arm64 on the amd64 runner)
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image metadata (tags and OCI labels)
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=false
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.description=A single-player 3D browser kart racer served as static files
+      - name: Build (push on every push event; PRs only build)
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Trivy scan (fails on critical vulnerabilities)
+        if: github.event_name != 'pull_request'
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          # Scan exactly what was pushed, by digest.
+          image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: '1'

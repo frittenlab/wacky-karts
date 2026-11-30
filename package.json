@@ -12,6 +12,8 @@
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:fast": "vitest run --exclude tests/ai-sim.test.ts --exclude tests/m12-difficulty.test.ts --exclude tests/m14-balance.test.ts --exclude tests/tracks-m11.test.ts --exclude tests/playtest-m11.test.ts",
+    "test:sim": "vitest run tests/ai-sim.test.ts tests/m12-difficulty.test.ts tests/m14-balance.test.ts tests/tracks-m11.test.ts tests/playtest-m11.test.ts",
     "assets:build": "node scripts/process-assets.mjs",
     "smoke": "playwright test --project=smoke",
     "smoke:gp": "playwright test --project=gp"
