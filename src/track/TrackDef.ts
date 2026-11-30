@@ -28,6 +28,12 @@ export interface TrackTheme {
   accentColor: number;
   /** Night tracks dim the sun and rely on emissive markings. */
   night: boolean;
+  /**
+   * Hot tracks (Dune Canyon) get the M15 heat-haze distortion pass in
+   * the post-processing pipeline. Optional so existing themes are valid
+   * without it.
+   */
+  heatHaze?: boolean;
 }
 
 /**

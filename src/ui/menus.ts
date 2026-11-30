@@ -470,27 +470,42 @@ export interface AudioSettingsView {
   muted: boolean;
 }
 
+/** Structural view of render/graphicsSettings's quality choice (M15). */
+export interface GraphicsSettingsView {
+  quality: string;
+}
+
 /**
  * Audio options (PLAN.md §4.8, M10): master / music / SFX volume sliders
- * and a mute toggle. Pure DOM cursor state like SetupScreen; input
- * handling and persistence live in core/Game, which reads `settings`
- * after every change and applies + saves them.
+ * and a mute toggle, plus the M15 graphics quality row. Pure DOM cursor
+ * state like SetupScreen; input handling and persistence live in
+ * core/Game, which reads `settings` after every change and applies +
+ * saves them.
  */
 export class OptionsScreen {
   /** Volume step per left/right press. */
   private static readonly STEP = 0.1;
+  /** Quality preset cycle order (M15). */
+  private static readonly QUALITIES = ['low', 'medium', 'high'] as const;
 
   private readonly root: HTMLElement;
   private readonly rows: HTMLElement[] = [];
   private readonly valueEls: HTMLElement[] = [];
-  private readonly labels: readonly (keyof AudioSettingsView)[] = [
+  private readonly labels: readonly (keyof AudioSettingsView | 'quality')[] = [
     'master',
     'music',
     'sfx',
     'muted',
+    'quality',
   ];
   private cursor = 0;
-  private view: AudioSettingsView = { master: 0.8, music: 0.7, sfx: 0.9, muted: false };
+  private view: AudioSettingsView & GraphicsSettingsView = {
+    master: 0.8,
+    music: 0.7,
+    sfx: 0.9,
+    muted: false,
+    quality: 'medium',
+  };
 
   constructor(container: HTMLElement) {
     this.root = document.createElement('div');
@@ -506,7 +521,7 @@ export class OptionsScreen {
     `;
     container.appendChild(this.root);
     const rowsEl = require(this.root, '.setup-rows');
-    for (const label of ['Master volume', 'Music volume', 'SFX volume', 'Mute']) {
+    for (const label of ['Master volume', 'Music volume', 'SFX volume', 'Mute', 'Graphics']) {
       const row = document.createElement('div');
       row.className = 'setup-row';
       const labelEl = document.createElement('span');
@@ -522,11 +537,11 @@ export class OptionsScreen {
   }
 
   /** Current values (the Game applies and persists these). */
-  get settings(): AudioSettingsView {
+  get settings(): AudioSettingsView & GraphicsSettingsView {
     return { ...this.view };
   }
 
-  show(settings: AudioSettingsView): void {
+  show(settings: AudioSettingsView & GraphicsSettingsView): void {
     this.view = { ...settings };
     this.cursor = 0;
     this.root.classList.remove('hidden');
@@ -543,11 +558,16 @@ export class OptionsScreen {
     this.highlight();
   }
 
-  /** Adjust the selected row: volumes step, the mute row toggles. */
+  /** Adjust the selected row: volumes step, the mute row toggles, the
+   * quality row cycles Low -> Medium -> High (M15). */
   adjust(delta: number): void {
     const key = this.labels[this.cursor]!;
     if (key === 'muted') {
       if (delta !== 0) this.view.muted = !this.view.muted;
+    } else if (key === 'quality') {
+      const order = OptionsScreen.QUALITIES;
+      const at = Math.max(0, order.indexOf(this.view.quality as (typeof order)[number]));
+      this.view.quality = order[(at + Math.sign(delta) + order.length) % order.length]!;
     } else {
       const clamped = Math.min(1, Math.max(0, this.view[key] + delta * OptionsScreen.STEP));
       this.view[key] = Math.round(clamped * 10) / 10;
@@ -555,11 +575,16 @@ export class OptionsScreen {
     this.refresh();
   }
 
-  /** Confirm on the mute row toggles it (like SetupScreen value rows). */
+  /** Confirm on the mute/quality rows cycles them (like SetupScreen). */
   confirm(): boolean {
-    if (this.labels[this.cursor] !== 'muted') return false;
-    this.view.muted = !this.view.muted;
-    this.refresh();
+    const key = this.labels[this.cursor]!;
+    if (key !== 'muted' && key !== 'quality') return false;
+    if (key === 'quality') {
+      this.adjust(1);
+    } else {
+      this.view.muted = !this.view.muted;
+      this.refresh();
+    }
     return true;
   }
 
@@ -570,8 +595,14 @@ export class OptionsScreen {
   private refresh(): void {
     for (const [i, key] of this.labels.entries()) {
       const el = this.valueEls[i]!;
-      el.textContent =
-        key === 'muted' ? (this.view.muted ? 'On' : 'Off') : `${Math.round(this.view[key] * 100)}%`;
+      if (key === 'muted') {
+        el.textContent = this.view.muted ? 'On' : 'Off';
+      } else if (key === 'quality') {
+        const q = this.view.quality;
+        el.textContent = q.charAt(0).toUpperCase() + q.slice(1);
+      } else {
+        el.textContent = `${Math.round(this.view[key] * 100)}%`;
+      }
     }
     this.highlight();
   }

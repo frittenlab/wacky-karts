@@ -1,5 +1,6 @@
 import type * as THREE from 'three';
 import type { KartBodyId } from '../config';
+import type { AssetLibrary } from './assets';
 import { createDriverModel, type DriverAnimState } from './characters';
 import { createKartBody } from './karts';
 
@@ -27,10 +28,16 @@ export interface KartModel {
 
 export type { DriverAnimState };
 
-/** Build one racer visual: kart body + driver in the livery colour. */
-export function createKartModel(color: number, bodyId: KartBodyId, characterId: string): KartModel {
-  const body = createKartBody(bodyId, color);
-  const driver = createDriverModel(characterId, color);
+/** Build one racer visual: kart body + driver in the livery colour. With
+ * `assets` (M15) both come from the committed glTF models. */
+export function createKartModel(
+  color: number,
+  bodyId: KartBodyId,
+  characterId: string,
+  assets?: AssetLibrary,
+): KartModel {
+  const body = createKartBody(bodyId, color, assets);
+  const driver = createDriverModel(characterId, color, assets, body.driverScale);
   driver.group.position.copy(body.seat);
   body.group.add(driver.group);
   return {

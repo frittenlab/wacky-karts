@@ -2,6 +2,163 @@
 
 Format: one line of context, one line of decision.
 
+## M15 - Graphics upgrade (assets)
+
+- **Context:** homebrew-core no longer ships a `ktx` formula, and
+  KTX-Software 5.0 dropped the legacy `toktx` tools, but the plan wants
+  KTX2 textures.
+  **Decision:** A private local tap (`spearce/ktx`, formula kept in
+  `/opt/homebrew/Library/Taps/spearce/homebrew-ktx`) unpacks the official
+  Khronos KTX-Software 4.4.2 Darwin-arm64 pkg into the Homebrew prefix
+  (xar + cpio payload extraction, no system installer / sudo). Homebrew's
+  install strips the provenance xattr and invalidates the Khronos
+  signature, so the formula re-signs binaries adhoc without hardened
+  runtime to keep them loadable.
+
+- **Context:** PLAN.md M15 asks for KTX2 textures and Draco/meshopt
+  model compression "where the tooling allows".
+  **Decision:** meshopt (`EXT_meshopt_compression` + quantize), not
+  Draco: three.js's meshopt decoder is a single small vendored JS file
+  (no wasm per-platform matrix like Draco), and Kenney's low-poly kits
+  compress ~30% smaller with it. Textures are UASTC KTX2 for
+  color/normal (quality at kart-view distance) and ETC1S for roughness
+  (low-frequency grayscale). Data maps get `--assign_oetf linear`
+  because JPG inputs are otherwise assumed sRGB.
+
+- **Context:** HDRIs could also be KTX2/BC6H, and three.js KTX2Loader
+  cannot read Radiance HDR at all.
+  **Decision:** HDRIs ship as the original 2K `.hdr` files and are fed
+  through PMREMGenerator at runtime. Only the PMREM output lands in
+  VRAM, so KTX2 would only save disk (~6 MB/track), and BC6H conversion
+  adds a build step for zero runtime win.
+
+- **Context:** PLAN.md names Kenney's Animated Characters packs for the
+  8 drivers, but those packs ship FBX/OBJ only — no glTF.
+  **Decision:** Drivers come from Mini Characters 2.0 (GLB, rigged,
+  baked clips including `drive`); the M14 procedural characters stay as
+  the no-asset fallback and their accessories (ears, goggles, helmets…)
+  will attach to the GLB `head` nodes.
+
+- **Context:** The Car Kit's five karts are identical geometry with
+  different colourways; only 4 chassis exist in the game.
+  **Decision:** Ship 4 of 5 variants (oobi/oodi/oozi/ooli), strip the
+  baked placeholder driver mesh, and mount the real character at the
+  kit's `character` node.
+
+- **Context:** Runtime decoding of compressed assets normally fetches
+  decoders from a CDN, which violates the "nothing loaded from the
+  internet at runtime" rule.
+  **Decision:** `process-assets.mjs` vendors the three.js Basis
+  transcoder into `public/assets/libs/basis/` (fetched as a plain
+  resource, which Vite allows). The meshopt decoder initially lived
+  there too, but Vite's dev server rejects `import()`ing files under
+  `public/` (HTTP 500, "should not be imported from source code"), so
+  it moved to the `meshoptimizer` npm package and is bundled by Vite —
+  same offline guarantee, enforced by the bundler.
+
+- **Context:** Headless e2e runs render through SwiftShader, where the
+  Medium preset's post-processing pushed frame times from ~109 ms (M14)
+  to ~194 ms; at that rate the clamped simulation loop (maxFrameDeltaSec
+  0.1) runs below real time and the countdown stretches past test
+  timeouts.
+  **Decision:** The Renderer detects software rasterizers
+  (`WEBGL_debug_renderer_info`, matching SwiftShader/llvmpipe/software)
+  and such machines default to the Low preset. A saved quality choice
+  always wins. `loadGraphicsSettings()` gained an optional
+  `defaultQuality` parameter for this; the e2e specs stay untouched and
+  pick Low automatically through the detection.
+
+- **Context:** Kenney kits keep GLBs at inconsistent internal paths
+  (`Models/GLB format/` vs `Models/GLTF format/`) and reference a
+  shared external `Textures/colormap.png`.
+  **Decision:** The build script knows each kit's GLB directory
+  explicitly and gltf-transform embeds the colormap into each output
+  GLB, so every file under `public/assets/models/` is self-contained.
+
+- **Context:** eslint had no Node globals configured for `.mjs` build
+  scripts (`console` is not defined).
+  **Decision:** `eslint.config.js` gains a `scripts/**/*.mjs` block with
+  `globals.node`.
+
+- **Context:** M15 needs Low/Med/High graphics settings, and the audio
+  milestone already solved persistence and an Options row for volume.
+  **Decision:** `src/render/graphicsSettings.ts` mirrors
+  `src/audio/settings.ts` (localStorage `wacky-karts:graphics-settings`,
+  same load/save/subscribe shape) and OptionsScreen gains a quality row.
+  Low is albedo-only: no normal/roughness maps, no post-processing —
+  which is also what the SwiftShader fallback needs to stay playable.
+
+- **Context:** Track surfaces need PBR without breaking the procedural
+  fallback or the M12 physics.
+  **Decision:** `createTrackSurfaces` builds per-theme MeshStandardMaterials
+  from the committed KTX2 sets (road, curbs, walls) and the terrain
+  splat-blends grass/sand/rock by theme; `FogExp2` replaces the linear
+  fog. With the bundle absent every material stays exactly as M14 built
+  it. Render-only — zero sim files touched, so the M12 gate
+  (`tests/m12-difficulty.test.ts`) covers it unchanged.
+
+- **Context:** The Nature Kit scenery GLBs were committed for props, but
+  M13's instanced scenery still drew procedural primitives.
+  **Decision:** forest/desert styles now instance the GLBs: each variant
+  is merged into one geometry with the world transforms and per-mesh
+  material colours baked into vertex colours (the kit has no shared
+  colormap), normalised to `PROP_FOOTPRINT`, cached at module level and
+  round-robined per instance; `userData.sharedMaterial` keeps the
+  raceView disposer away from the cached geometries/materials. Neon
+  keeps its procedural emissive pylons/antennas — the glow is the theme.
+  Any missing model falls back to the procedural spec.
+
+- **Context:** Baking a quantized GLB's node matrix into its geometry
+  silently corrupts it: `KHR_mesh_quantization` stores position/normal
+  as normalized int16 with the dequantization matrix on the node, and
+  `BufferAttribute.applyMatrix4` writes through `setXYZ`, which
+  re-quantizes into the int16 grid — world-space values outside [-1, 1)
+  wrap around (rocks normalised fine, trees came out as garbage).
+  **Decision:** `gltfProp` dequantizes normalized attributes to plain
+  float32 (`getComponent` reads denormalized) before `applyMatrix4`.
+  Rendering is unaffected — the GPU path dequantizes in the vertex
+  shader — so only CPU-side bakers need this.
+
+- **Context:** M15 wants dust and boost flames, but CC0 sprite atlases
+  cost budget and would break the no-asset fallback.
+  **Decision:** All Phase D particles are procedural: a canvas-drawn
+  soft sprite on `THREE.Points`, pooled per kart (`KartParticles` =
+  dust + flame batches, CPU positions/ages, GPU-sized billboards). Dust
+  is tinted per scenery style via `CONFIG.particles.dustColors` (the
+  neon deck emits none), flames are additive tinted 40% toward the
+  livery, and the desert gets a camera-parented wrapping `AmbientSand`
+  field. Rates and counts scale by the preset `particleScale`.
+
+- **Context:** Dune Canyon needs heat shimmer without per-particle cost.
+  **Decision:** A full-screen sinusoidal UV-distortion ShaderPass after
+  `OutputPass`, gated by `TrackTheme.heatHaze` (set only on duneCanyon)
+  and masked to a horizon band; `Renderer.render(frameDt)` advances its
+  time uniform (the signature gained a frame-dt parameter for this).
+
+- **Context:** Boost needs a speed cue beyond the existing FOV widen.
+  **Decision:** A radial-blur ShaderPass sits in the medium/high chain
+  but `enabled=false` until `Renderer.setBoostBlur(strength)`; raceView
+  ramps strength with the same ease as the FOV widen, capped by
+  `CONFIG.graphics.boostBlur.maxStrength` (0.55). Disabled on Low with
+  the rest of the chain.
+
+- **Context:** Landmarks are the heaviest per-track geometry and M15
+  made them heavier.
+  **Decision:** Every landmark root is wrapped in `THREE.LOD` (level 0 =
+  full group, level 1 = tinted impostor box at
+  `CONFIG.lod.landmarkNear` 170, hysteresis 0.1); builders push roots
+  through a `LandmarkSink` instead of adding to the group. Flat/tiny
+  roots (pond, windmill — bbox under the wrap thresholds) skip LOD, and
+  track-wide instanced fences bypass it by design. three 0.187 updates
+  `LOD` per frame from the render loop and shadow maps follow the
+  active level, so no per-frame bookkeeping was needed.
+
+- **Context:** The M11 gantry crossbar was a plain accent box.
+  **Decision:** A canvas 2×2-cell checker texture on the two
+  travel-facing crossbar faces (plain accent on the other four), glowing
+  via emissiveMap on night themes; `repeat.x = round(span/thickness)`
+  keeps the cells square across gantry widths.
+
 ## M14 - Characters and karts
 
 - **Context:** Kart stats must "noticeably change how the kart drives"

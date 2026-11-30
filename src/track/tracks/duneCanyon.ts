@@ -195,6 +195,7 @@ function build(): TrackDef {
       wallColor: 0xa0522d,
       accentColor: 0xffd24d,
       night: false,
+      heatHaze: true,
     },
     scenery: 'desert',
   };

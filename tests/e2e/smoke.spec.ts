@@ -271,7 +271,11 @@ test('single race results offer retry, track select and main menu', async ({ pag
 
 test('player picks up an item box and uses it with E (§4.3)', async ({ page }) => {
   await startSingleRace(page);
-  await expect(page.locator('.hud-countdown')).toBeHidden({ timeout: 8_000 });
+  // Countdown + GO banner is 4s of sim time; on the software renderer
+  // (headless CI) sim advances at the clamped 0.1s/frame, so 40 frames
+  // at ~190ms real each ≈ 8s before the banner hides (M15 skinned
+  // drivers pushed SwiftShader frame time up). Budget generously.
+  await expect(page.locator('.hud-countdown')).toBeHidden({ timeout: 20_000 });
 
   // Drive into an item box. A straight-driving kart misses the rows (the
   // rows span only the middle 70% of the road) and the AI convoy ahead

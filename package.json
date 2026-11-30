@@ -12,14 +12,19 @@
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "assets:build": "node scripts/process-assets.mjs",
     "smoke": "playwright test --project=smoke",
     "smoke:gp": "playwright test --project=gp"
   },
   "dependencies": {
+    "meshoptimizer": "^1.3.0",
     "three": "0.187.0"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "@playwright/test": "1.65.1",
     "@types/node": "^26.6.11",
     "@types/three": "0.187.0",

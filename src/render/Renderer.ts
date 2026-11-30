@@ -1,11 +1,27 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import { CONFIG } from '../config';
 import { FpsMonitor } from '../core/perf';
+import type { AssetLibrary } from './assets';
+import type { GraphicsSettings } from './graphicsSettings';
+import { qualityPreset } from './graphicsSettings';
+import { createHeatHazePass, createRadialBlurPass } from './postFx';
 import type { TrackTheme } from '../track/TrackDef';
 
 /**
- * Owns the WebGL renderer, scene, camera and the shadow-casting sun.
- * Track and kart meshes are added by the game; this class stays generic.
+ * Owns the WebGL renderer, scene, camera, the shadow-casting sun and the
+ * M15 post-processing pipeline. Track and kart meshes are added by the
+ * game; this class stays generic.
+ *
+ * Quality: applyQuality() installs a CONFIG.graphics preset (shadow map
+ * size, post-processing on/off, SSAO, DPR cap). setTheme() additionally
+ * swaps the environment map and bloom strength per track.
  */
 export class Renderer {
   readonly scene = new THREE.Scene();
@@ -22,8 +38,23 @@ export class Renderer {
   /** Frame-time monitor backing the FPS readout + adaptive resolution. */
   private readonly perf = new FpsMonitor();
   private pixelRatio: number;
+  private pixelRatioCap: number = CONFIG.renderer.maxPixelRatio;
+  private shadowMapSize: number = CONFIG.renderer.shadowMapSize;
 
-  constructor(container: HTMLElement) {
+  private assets: AssetLibrary | null = null;
+  private settings: GraphicsSettings | null = null;
+  private theme: TrackTheme | null = null;
+  private composer: EffectComposer | null = null;
+  private fxaaPass: ShaderPass | null = null;
+  /** M15 Phase D: Dune heat haze + boost radial blur (after OutputPass). */
+  private hazePass: ShaderPass | null = null;
+  private blurPass: ShaderPass | null = null;
+  /** Elapsed seconds for the haze animation (advanced in render()). */
+  private hazeTime = 0;
+  /** True when WebGL runs on a software rasterizer (see constructor). */
+  private readonly softwareGL: boolean = false;
+
+  constructor(container: HTMLElement, assets: AssetLibrary | null = null) {
     this.container = container;
     this.webgl = new THREE.WebGLRenderer({ antialias: true });
     // Adaptive resolution (M8): starts at the device's ratio (capped) and
@@ -35,6 +66,10 @@ export class Renderer {
     // PCFSoftShadowMap was removed in three 0.187; PCFShadowMap is the
     // supported soft filter (and the cheaper one of the two).
     this.webgl.shadowMap.type = THREE.PCFShadowMap;
+    // M15: filmic tone mapping for the PBR look; the composer's OutputPass
+    // applies the same mapping when post-processing is enabled.
+    this.webgl.toneMapping = THREE.ACESFilmicToneMapping;
+    this.webgl.toneMappingExposure = CONFIG.graphics.toneMappingExposure;
     container.appendChild(this.webgl.domElement);
 
     this.scene.background = new THREE.Color(CONFIG.renderer.clearColor);
@@ -73,19 +108,161 @@ export class Renderer {
     this.followLight.visible = false;
     this.scene.add(this.followLight);
 
+    // Software rasterizers (SwiftShader in headless tests, llvmpipe on
+    // Linux VMs) run the medium/high presets at slideshow rates; callers
+    // use this to default such machines to Low. A saved choice always
+    // wins over the detected default.
+    const gl = this.webgl.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const glRenderer = dbg
+      ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL))
+      : String(gl.getParameter(gl.RENDERER));
+    this.softwareGL = /swiftshader|software|llvmpipe|basic render/i.test(glRenderer);
+
+    if (assets) this.attachAssets(assets);
+
     window.addEventListener('resize', this.onResize);
   }
 
-  /** Apply a track theme: sky/fog colors and the day/night light rig. */
-  setTheme(theme: TrackTheme): void {
+  /** Provide the asset bundle (binds the WebGL context for KTX2/PMREM). */
+  attachAssets(assets: AssetLibrary): void {
+    this.assets = assets;
+    assets.bind(this.webgl);
+  }
+
+  /** The active quality preset numbers (particles etc. read these). */
+  get quality() {
+    return qualityPreset(this.settings ?? { quality: CONFIG.graphics.defaultQuality });
+  }
+
+  /** True when the WebGL context is a software rasterizer. */
+  get isSoftwareGL(): boolean {
+    return this.softwareGL;
+  }
+
+  /**
+   * Install a graphics preset (M15). Safe to call repeatedly; swaps the
+   * post-processing pipeline and the shadow map when the preset changes.
+   */
+  applyQuality(settings: GraphicsSettings): void {
+    this.settings = settings;
+    const preset = qualityPreset(settings);
+
+    if (preset.shadowMapSize !== this.shadowMapSize) {
+      this.shadowMapSize = preset.shadowMapSize;
+      // Resizing an existing shadow map is not supported; force a new one.
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+      this.sun.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize);
+    }
+
+    const newCap = Math.min(window.devicePixelRatio, preset.maxPixelRatio);
+    this.pixelRatioCap = preset.maxPixelRatio;
+    if (this.pixelRatio > newCap) {
+      this.pixelRatio = Math.max(CONFIG.performance.minDpr, newCap);
+      this.webgl.setPixelRatio(this.pixelRatio);
+    }
+
+    this.assets?.setAnisotropy(preset.anisotropy);
+    this.buildPipeline();
+  }
+
+  /**
+   * (Re)build the EffectComposer chain. Called on quality changes and
+   * theme changes (bloom strength differs between day and night tracks).
+   * With post-processing off (Low) the composer is removed entirely.
+   */
+  private buildPipeline(): void {
+    this.composer?.dispose();
+    this.composer = null;
+    this.fxaaPass = null;
+    this.hazePass = null;
+    this.blurPass = null;
+    const preset = this.quality;
+    if (!preset.postFx) return;
+
+    const width = Math.max(this.container.clientWidth, 1);
+    const height = Math.max(this.container.clientHeight, 1);
+    const composer = new EffectComposer(this.webgl);
+    composer.setPixelRatio(this.pixelRatio);
+    composer.setSize(width, height);
+    composer.addPass(new RenderPass(this.scene, this.camera));
+
+    if (preset.ssao) {
+      const gtao = new GTAOPass(this.scene, this.camera, width, height);
+      gtao.updateGtaoMaterial({ radius: CONFIG.graphics.ssaoRadius });
+      composer.addPass(gtao);
+    }
+
+    if (preset.bloom) {
+      const night = this.theme?.night === true;
+      const strength = night
+        ? CONFIG.graphics.bloomStrength.night
+        : CONFIG.graphics.bloomStrength.day;
+      const bloom = new UnrealBloomPass(new THREE.Vector2(width, height), strength, 0.4, 0.85);
+      composer.addPass(bloom);
+    }
+
+    composer.addPass(new OutputPass());
+
+    // Phase D per-track/boost effects run on the tone-mapped LDR image.
+    if (this.theme?.heatHaze) {
+      const haze = createHeatHazePass();
+      this.hazePass = haze;
+      composer.addPass(haze);
+    }
+    const blur = createRadialBlurPass();
+    blur.enabled = false; // woken by setBoostBlur while the player boosts
+    this.blurPass = blur;
+    composer.addPass(blur);
+
+    // FXAA runs on the final LDR image, so it goes after the OutputPass.
+    const fxaa = new ShaderPass(FXAAShader);
+    this.refreshFxaaResolution(fxaa, width, height);
+    this.fxaaPass = fxaa;
+    composer.addPass(fxaa);
+
+    this.composer = composer;
+  }
+
+  private refreshFxaaResolution(fxaa: ShaderPass, width: number, height: number): void {
+    const pr = this.webgl.getPixelRatio();
+    fxaa.material.uniforms['resolution']!.value.set(1 / (width * pr), 1 / (height * pr));
+  }
+
+  /**
+   * Apply a track theme: sky/fog colors, the day/night light rig and the
+   * M15 HDRI environment (when the asset bundle is available).
+   */
+  setTheme(theme: TrackTheme, trackId?: string): void {
+    this.theme = theme;
     this.scene.background = new THREE.Color(theme.skyColor);
-    this.scene.fog = new THREE.Fog(theme.skyColor, theme.fogNear, theme.fogFar);
+    // Exponential fog (M15): density calibrated so the factor reaches ~95%
+    // at the theme's fogFar, keeping the tuned per-track visibility range
+    // while the falloff rolls off naturally into the horizon.
+    this.scene.fog = new THREE.FogExp2(
+      theme.skyColor,
+      CONFIG.graphics.fogVisibility / theme.fogFar,
+    );
+
+    const env = (trackId ? this.assets?.environment(trackId) : null) ?? null;
+    this.scene.environment = env;
+    // The environment already contributes ambient light; dial the flat
+    // fill lights back so the sum stays close to the tuned M13 look.
+    if (env) {
+      this.scene.environmentIntensity = theme.night
+        ? CONFIG.graphics.environmentIntensity.night
+        : CONFIG.graphics.environmentIntensity.day;
+    } else {
+      this.scene.environmentIntensity = 1;
+    }
+
     if (theme.night) {
       this.sun.intensity = 0.3;
       this.sun.color.set(0x8899ff);
-      this.hemi.intensity = 0.3;
+      this.hemi.intensity = env ? 0.2 : 0.3;
       this.hemi.color.set(0x334466);
-      this.ambient.intensity = 0.55;
+      this.ambient.intensity = env ? 0.35 : 0.55;
       this.ambient.color.set(0x8090c0);
       // M9: a soft accent-coloured light travels with the player so the
       // road ahead stays readable on night tracks.
@@ -95,12 +272,28 @@ export class Renderer {
     } else {
       this.sun.intensity = 1.4;
       this.sun.color.set(0xfff4e0);
-      this.hemi.intensity = 0.55;
+      this.hemi.intensity = env ? 0.4 : 0.55;
       this.hemi.color.set(0xdff0ff);
-      this.ambient.intensity = 0.25;
+      this.ambient.intensity = env ? 0.15 : 0.25;
       this.ambient.color.set(0xffffff);
       this.followLight.visible = false;
     }
+
+    // Bloom strength and the Phase D haze pass both follow the theme;
+    // track loads are rare, so just rebuild the chain.
+    if (this.quality.postFx) this.buildPipeline();
+  }
+
+  /**
+   * Boost radial blur (M15 Phase D): `strength` is 0-1 (the race view
+   * ramps it with the player's boost state); 0 disables the pass. No-op
+   * without post-processing (Low preset).
+   */
+  setBoostBlur(strength: number): void {
+    if (!this.blurPass) return;
+    const clamped = Math.max(0, Math.min(1, strength));
+    this.blurPass.uniforms['strength']!.value = clamped * CONFIG.graphics.boostBlur.maxStrength;
+    this.blurPass.enabled = clamped > 0.003;
   }
 
   /** Move the night player light above the given position (M9). */
@@ -145,18 +338,31 @@ export class Renderer {
    */
   tickPerformance(frameDt: number): void {
     this.perf.push(frameDt);
-    const next = this.perf.recommendedDpr(
-      this.pixelRatio,
-      Math.min(window.devicePixelRatio, CONFIG.renderer.maxPixelRatio),
-    );
+    const next = this.perf.recommendedDpr(this.pixelRatio, this.pixelRatioCap);
     if (next !== this.pixelRatio) {
       this.pixelRatio = next;
       this.webgl.setPixelRatio(next);
+      this.composer?.setPixelRatio(next);
+      if (this.fxaaPass) {
+        this.refreshFxaaResolution(
+          this.fxaaPass,
+          Math.max(this.container.clientWidth, 1),
+          Math.max(this.container.clientHeight, 1),
+        );
+      }
     }
   }
 
-  render(): void {
-    this.webgl.render(this.scene, this.camera);
+  render(frameDt = 0): void {
+    if (this.composer) {
+      if (this.hazePass) {
+        this.hazeTime += frameDt;
+        this.hazePass.uniforms['time']!.value = this.hazeTime;
+      }
+      this.composer.render();
+    } else {
+      this.webgl.render(this.scene, this.camera);
+    }
   }
 
   resize(): void {
@@ -165,10 +371,16 @@ export class Renderer {
     this.camera.aspect = width / Math.max(height, 1);
     this.camera.updateProjectionMatrix();
     this.webgl.setSize(width, height);
+    if (this.composer) {
+      this.composer.setSize(width, height);
+      if (this.fxaaPass) this.refreshFxaaResolution(this.fxaaPass, width, height);
+    }
   }
 
   dispose(): void {
     window.removeEventListener('resize', this.onResize);
+    this.composer?.dispose();
+    this.composer = null;
     this.webgl.dispose();
     this.webgl.domElement.remove();
   }

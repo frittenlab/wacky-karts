@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CHARACTERS, KART_BODIES, displayStats } from '../kart/roster';
 import type { CharacterDef, KartBodyDef } from '../kart/roster';
 import type { Selection } from '../core/selection';
+import type { AssetLibrary } from '../render/assets';
 import { createKartModel } from '../render/kartModel';
 
 /**
@@ -43,7 +44,11 @@ class Turntable {
   private lastTime = 0;
   private clock = 0;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    /** M15: committed glTF models for the preview, when loaded. */
+    private readonly assets: AssetLibrary | null = null,
+  ) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(canvas.width, canvas.height, false);
@@ -61,7 +66,7 @@ class Turntable {
   /** Swap the shown racer (shared geometries make this cheap). */
   set(color: number, bodyId: KartBodyDef['id'], characterId: string): void {
     if (this.model) this.scene.remove(this.model.group);
-    this.model = createKartModel(color, bodyId, characterId);
+    this.model = createKartModel(color, bodyId, characterId, this.assets ?? undefined);
     this.scene.add(this.model.group);
   }
 
@@ -119,7 +124,7 @@ export class SelectScreen {
   /** Livery colour for the custom racer (the setup-screen palette). */
   private playerColor = 0xffffff;
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, assets?: AssetLibrary) {
     this.root = document.createElement('div');
     this.root.className = 'screen screen-select hidden';
     this.root.innerHTML = `
@@ -186,7 +191,7 @@ export class SelectScreen {
 
     const canvas = this.root.querySelector<HTMLCanvasElement>('.select-preview');
     if (!canvas) throw new Error('SelectScreen: preview canvas missing');
-    this.turntable = new Turntable(canvas);
+    this.turntable = new Turntable(canvas, assets);
   }
 
   private require(selector: string): HTMLElement {

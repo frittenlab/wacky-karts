@@ -5,6 +5,7 @@ import { Rng } from '../core/rng';
 import {
   type FloraKind,
   type FloraPlacement,
+  PROP_FOOTPRINT,
   SCENERY_GROUND_Y,
   type SceneryKind,
   type SceneryPlacement,
@@ -15,12 +16,20 @@ import {
 } from '../track/scenery';
 import type { SceneryStyle, TrackTheme } from '../track/TrackDef';
 import type { Spline } from '../track/spline';
+import type { AssetLibrary } from './assets';
 
 /**
  * Instanced roadside scenery (PLAN.md §7 M8). The pure placement planning
  * lives in track/scenery.ts (physics-owned since the M11 play-test fixes,
  * §4.9); this module turns placements into one THREE.InstancedMesh per
  * prop kind, so ~150 props cost ~2 draw calls instead of 150.
+ *
+ * M15 Phase D: when the asset bundle is present, the natural props
+ * (trees, rocks, cacti on meadow/dune) use Kenney Nature Kit GLBs
+ * instead of the procedural primitives - merged to one geometry per
+ * variant, normalised to the collision footprint, still one instanced
+ * draw per (kind, variant). Everything else, and any missing model,
+ * falls back to the procedural spec.
  */
 
 interface PropSpec {
@@ -65,12 +74,135 @@ const SPECS: Record<SceneryKind, PropSpec> = {
   },
 };
 
+/**
+ * GLB variant names per scenery style (Kenney Nature Kit, committed
+ * under `public/assets/models/scenery/`). Instances round-robin through
+ * the list for variety; the neon style keeps its procedural emissive
+ * pylons/antennas - the glow is the theme (docs/DECISIONS.md).
+ */
+const GLTF_VARIANTS: Partial<Record<SceneryStyle, Partial<Record<SceneryKind, string[]>>>> = {
+  forest: {
+    tree: ['tree_cone', 'tree_default'],
+    rock: ['rock_smallA', 'rock_smallB'],
+  },
+  desert: {
+    cactus: ['cactus_tall', 'cactus_short'],
+    rock: ['rock_smallD', 'rock_smallE'],
+  },
+};
+
+/** A merged, footprint-normalised GLB prop ready for instancing. */
+interface GltfProp {
+  geometry: THREE.BufferGeometry;
+  /** Cached with the geometry: never disposed by the view. */
+  material: THREE.Material;
+}
+
+/** Module-level cache: merged GLB prop geometries survive track loads. */
+const GLTF_PROPS = new Map<string, GltfProp | null>();
+
+/**
+ * Merge a scenery GLB into one instancing-ready geometry: bake every
+ * mesh's world transform and its material colour into per-part vertex
+ * colours (the Kenney Nature Kit props carry colour per mesh, no shared
+ * colormap texture), centre the result on its base and scale it
+ * uniformly so its height matches the kind's collision footprint. The
+ * single output material is vertex-coloured. Returns null (and the
+ * caller falls back to the procedural spec) when the model is missing
+ * or unmergeable; failures are cached.
+ */
+function gltfProp(
+  assets: AssetLibrary | null | undefined,
+  style: SceneryStyle,
+  kind: SceneryKind,
+  name: string,
+): GltfProp | null {
+  const key = `${style}/${kind}/${name}`;
+  if (GLTF_PROPS.has(key)) return GLTF_PROPS.get(key) ?? null;
+  if (!assets) return null;
+  const model = assets.cloneScenery(style === 'desert' ? 'dune' : 'meadow', name);
+  if (!model) return null;
+
+  const parts: THREE.BufferGeometry[] = [];
+  model.scene.updateWorldMatrix(true, true);
+  model.scene.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    const geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+    // Meshopt-quantized GLBs keep position/normal as normalized int16 with
+    // the dequantization matrix on the node. BufferAttribute.applyMatrix4
+    // writes through setXYZ, which re-quantizes into that int16 grid and
+    // wraps any world-space value outside [-1, 1) - so bake the floats
+    // into plain float32 attributes before applying the world matrix.
+    for (const name of ['position', 'normal'] as const) {
+      const attr = geo.attributes[name];
+      if (attr && attr.normalized) {
+        const floats = new Float32Array(attr.count * attr.itemSize);
+        for (let i = 0; i < attr.count; i++) {
+          for (let j = 0; j < attr.itemSize; j++) {
+            floats[i * attr.itemSize + j] = attr.getComponent(i, j);
+          }
+        }
+        geo.setAttribute(name, new THREE.BufferAttribute(floats, attr.itemSize));
+      }
+    }
+    geo.applyMatrix4(mesh.matrixWorld);
+    // Per-part colour from the mesh's own material (linear space, like
+    // the vertex colours the shader consumes).
+    const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const color =
+      (mat as THREE.MeshStandardMaterial | undefined)?.color ?? new THREE.Color(1, 1, 1);
+    const count = geo.attributes.position!.count;
+    const arr = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      arr[i * 3] = color.r;
+      arr[i * 3 + 1] = color.g;
+      arr[i * 3 + 2] = color.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    parts.push(geo);
+  });
+  // A single-material merge needs a consistent attribute set; the props
+  // only ever carry position/normal (+ the colour we just painted).
+  let prop: GltfProp | null = null;
+  if (parts.length > 0 && parts.every((p) => p.attributes.normal)) {
+    for (const p of parts) {
+      for (const attr of Object.keys(p.attributes)) {
+        if (attr !== 'position' && attr !== 'normal' && attr !== 'color') p.deleteAttribute(attr);
+      }
+    }
+    const merged = mergeGeometries(parts, false);
+    if (merged) {
+      merged.computeBoundingBox();
+      const box = merged.boundingBox!;
+      const size = box.getSize(new THREE.Vector3());
+      const foot = PROP_FOOTPRINT[kind];
+      const scale = foot.height / Math.max(size.y, 1e-6);
+      merged.translate(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
+      merged.scale(scale, scale, scale);
+      // Refresh both bounds after the transforms (culling + probes).
+      merged.computeBoundingBox();
+      merged.computeBoundingSphere();
+      prop = {
+        geometry: merged,
+        material: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }),
+      };
+    }
+  }
+  parts.forEach((p) => p.dispose());
+  GLTF_PROPS.set(key, prop);
+  return prop;
+}
+
 /** Build the instanced meshes for planned placements. Rendering only. */
 export function buildScenery(
   theme: TrackTheme,
   placements: readonly SceneryPlacement[],
   /** Y of the plane the props stand on (M9: the track's terrain height). */
   groundY: number = SCENERY_GROUND_Y,
+  /** M15 Phase D: Kenney GLB props when the asset bundle is present. */
+  assets?: AssetLibrary | null,
+  style: SceneryStyle = 'forest',
 ): THREE.Group {
   const group = new THREE.Group();
   const byKind = new Map<SceneryKind, SceneryPlacement[]>();
@@ -82,33 +214,52 @@ export function buildScenery(
 
   const dummy = new THREE.Object3D();
   for (const [kind, list] of byKind) {
-    const spec = SPECS[kind];
-    const emissive = kind === 'pylon' || kind === 'antenna';
-    const color =
-      kind === 'tree' || kind === 'cactus'
-        ? CONFIG.scenery.colors[kind]
-        : CONFIG.scenery.colors.rock;
-    const material = new THREE.MeshStandardMaterial({
-      color,
-      flatShading: true,
-      roughness: 0.9,
-      emissive: emissive ? theme.accentColor : 0x000000,
-      emissiveIntensity: emissive ? (theme.night ? 1.4 : 0.6) : 0,
-    });
-    const mesh = new THREE.InstancedMesh(spec.geometry, material, list.length);
-    mesh.castShadow = true;
-    // The geometry is shared across track loads (module-level); the raceView
-    // disposal pass must not free it.
-    mesh.userData.sharedGeometry = true;
-    list.forEach((p, i) => {
-      dummy.position.set(p.x, groundY + spec.baseOffset * p.scale, p.z);
-      dummy.rotation.set(0, p.yaw, 0);
-      dummy.scale.set(p.scale, p.scale * spec.squashY, p.scale);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    group.add(mesh);
+    // GLB variants (round-robin per instance) or the single procedural
+    // spec - one instanced mesh per bucket either way.
+    const variants = (GLTF_VARIANTS[style]?.[kind] ?? [])
+      .map((name) => gltfProp(assets, style, kind, name))
+      .filter((v): v is GltfProp => v !== null);
+    const buckets: SceneryPlacement[][] =
+      variants.length > 0 ? variants.map(() => []) : [list as SceneryPlacement[]];
+    if (variants.length > 0) {
+      list.forEach((p, i) => buckets[i % buckets.length]!.push(p));
+    }
+
+    for (let v = 0; v < buckets.length; v++) {
+      const gltf = variants[v];
+      const spec: PropSpec = gltf
+        ? { geometry: gltf.geometry, baseOffset: 0, squashY: 1 }
+        : SPECS[kind];
+      const emissive = kind === 'pylon' || kind === 'antenna';
+      const material =
+        gltf?.material ??
+        new THREE.MeshStandardMaterial({
+          color:
+            kind === 'tree' || kind === 'cactus'
+              ? CONFIG.scenery.colors[kind]
+              : CONFIG.scenery.colors.rock,
+          flatShading: true,
+          roughness: 0.9,
+          emissive: emissive ? theme.accentColor : 0x000000,
+          emissiveIntensity: emissive ? (theme.night ? 1.4 : 0.6) : 0,
+        });
+      const mesh = new THREE.InstancedMesh(spec.geometry, material, buckets[v]!.length);
+      mesh.castShadow = true;
+      // The geometry is shared across track loads (module-level); the raceView
+      // disposal pass must not free it. GLB materials live in the same
+      // module-level cache, so they are guarded the same way.
+      mesh.userData.sharedGeometry = true;
+      if (gltf) mesh.userData.sharedMaterial = true;
+      buckets[v]!.forEach((p, i) => {
+        dummy.position.set(p.x, groundY + spec.baseOffset * p.scale, p.z);
+        dummy.rotation.set(0, p.yaw, 0);
+        dummy.scale.set(p.scale, p.scale * spec.squashY, p.scale);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      group.add(mesh);
+    }
   }
   return group;
 }
@@ -121,10 +272,12 @@ export function buildSceneryForTrack(
   groundY: number = SCENERY_GROUND_Y,
   /** Alternative-route splines the placement band must also clear. */
   extraRoutes: readonly Spline[] = [],
+  /** M15 Phase D: Kenney GLB props when the asset bundle is present. */
+  assets?: AssetLibrary | null,
 ): THREE.Group {
   const style = def.scenery ?? 'forest';
   const placements = planScenery(spline, style, new Rng(seedFromId(def.id)), extraRoutes);
-  return buildScenery(def.theme, placements, groundY);
+  return buildScenery(def.theme, placements, groundY, assets, style);
 }
 
 // ---------------------------------------------------------------------------

@@ -12,7 +12,22 @@ import { planPillars } from '../track/solids';
 import { buildBanners } from './banners';
 import { buildLandmarks } from './landmarks';
 import { makeLogoTexture } from './logo';
+import { createTrackSurfaces, type TrackSurfaces } from './materials';
 import { buildFloraForTrack, buildSceneryForTrack } from './scenery';
+import { buildTerrain } from './terrain';
+import { makeTerrainField } from '../track/terrain';
+import type { AssetLibrary } from './assets';
+import type { GraphicsPreset } from './graphicsSettings';
+
+/**
+ * What buildTrack needs from the live game to build the M15 textured
+ * look: the committed asset bundle (null stays procedural) and the
+ * active graphics preset.
+ */
+export interface TrackRenderContext {
+  assets: AssetLibrary | null;
+  preset: GraphicsPreset;
+}
 
 /**
  * Builds all track meshes from a TrackDef + Spline (PLAN.md §4.4): road
@@ -403,6 +418,7 @@ function buildRoadway(
   cuts: CrossingCutFn,
   others: readonly Spline[] = [],
   yEpsilon = 0,
+  surfaces?: TrackSurfaces,
 ): THREE.Group {
   const group = new THREE.Group();
   const half = (s: SplineSample): number => s.width / 2;
@@ -429,11 +445,15 @@ function buildRoadway(
   const selfCuts = makeSelfCuts(spline);
 
   // Road (banked: exactly the plane kart physics drives on).
-  const roadMat = new THREE.MeshStandardMaterial({
-    color: theme.roadColor,
-    roughness: 0.95,
-    side: THREE.DoubleSide,
-  });
+  // M15: a textured PBR material when the asset bundle is present,
+  // otherwise the flat theme colour (identical to M14).
+  const roadMat =
+    surfaces?.road ??
+    new THREE.MeshStandardMaterial({
+      color: theme.roadColor,
+      roughness: 0.95,
+      side: THREE.DoubleSide,
+    });
   group.add(
     buildRibbon(
       spline,
@@ -449,12 +469,15 @@ function buildRoadway(
   // Runoff skirt (M9): from the curb to the wall line, at exactly the
   // height kart physics drives on (surfaceHeightAt). Ground tracks get a
   // terrain-coloured embankment; deck tracks a road-coloured shoulder that
-  // finally gives the edge-light posts something to stand on.
-  const skirtMat = new THREE.MeshStandardMaterial({
-    color: surface.kind === 'ground' ? theme.groundColor : theme.roadColor,
-    roughness: 1,
-    side: THREE.DoubleSide,
-  });
+  // finally gives the edge-light posts something to stand on. M15: the
+  // skirt follows the surface textures when available.
+  const skirtMat =
+    surfaces?.skirt ??
+    new THREE.MeshStandardMaterial({
+      color: surface.kind === 'ground' ? theme.groundColor : theme.roadColor,
+      roughness: 1,
+      side: THREE.DoubleSide,
+    });
   const cw = CONFIG.track.curbWidth;
   const wallOff = (s: SplineSample): number => half(s) + CONFIG.track.wallMargin;
   // M14 play-test fix: in no-wall ranges the visible ground ends at the
@@ -497,13 +520,17 @@ function buildRoadway(
   group.add(skirtL);
 
   // Curbs (alternating vertex colors; emissive glow on night tracks, M9).
-  const curbMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.9,
-    side: THREE.DoubleSide,
-    emissive: theme.night ? theme.curbColorA : 0x000000,
-    emissiveIntensity: theme.night ? CONFIG.markings.nightCurbGlow : 0,
-  });
+  // M15: asphalt/concrete grain under the painted stripes when the asset
+  // bundle is present; the flat material is the M14 look.
+  const curbMat =
+    surfaces?.curb ??
+    new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.9,
+      side: THREE.DoubleSide,
+      emissive: theme.night ? theme.curbColorA : 0x000000,
+      emissiveIntensity: theme.night ? CONFIG.markings.nightCurbGlow : 0,
+    });
   const curbColor = (s: SplineSample): number =>
     Math.floor(s.arc / 2.5) % 2 === 0 ? theme.curbColorA : theme.curbColorB;
   group.add(
@@ -688,10 +715,35 @@ function buildRoadway(
 }
 
 /**
+ * Checkered-flag canvas texture for the gantry crossbar faces (M15
+ * Phase D): one 2x2-cell tile, repeated along the bar so the cells stay
+ * square. `dark` is the second cell colour (theme accent at night).
+ */
+function makeCheckerTexture(dark: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#f4f2ee';
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.fillStyle = `#${dark.toString(16).padStart(6, '0')}`;
+    ctx.fillRect(0, 0, 32, 32);
+    ctx.fillRect(32, 32, 32, 32);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+/**
  * Start/finish gantry (M11 §4.4): themed arch over the start line. Pure
  * placement comes from track/gantry.ts (posts are collision obstacles via
  * the hazard system); this assembles the meshes - two posts, a crossbar
- * along the road normal and a banner hanging from it.
+ * along the road normal and a banner hanging from it. M15 Phase D: the
+ * travel-facing crossbar sides carry a checkered flag.
  */
 function buildGantry(
   def: Pick<TrackDef, 'offroadSurface'>,
@@ -726,7 +778,27 @@ function buildGantry(
   }
 
   const t = g.crossbarThicknessU;
-  const bar = new THREE.Mesh(new THREE.BoxGeometry(plan.span, t, t), barMat);
+  // Checkered crossbar faces (M15 Phase D): the two travel-facing sides
+  // carry a canvas checkered flag (cells kept square by the repeat
+  // count: one tile spans two cells across the thickness); the other
+  // four sides stay plain accent. At night the flag glows softly.
+  const checker = makeCheckerTexture(theme.night ? theme.accentColor : 0x18181c);
+  checker.repeat.set(Math.max(1, Math.round(plan.span / t)), 1);
+  const checkerMat = new THREE.MeshStandardMaterial({
+    map: checker,
+    roughness: 0.55,
+    emissive: theme.night ? 0xffffff : 0x000000,
+    emissiveMap: theme.night ? checker : null,
+    emissiveIntensity: theme.night ? 0.35 : 0,
+  });
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(plan.span, t, t), [
+    barMat,
+    barMat,
+    barMat,
+    barMat,
+    checkerMat,
+    checkerMat,
+  ]);
   bar.position.set(plan.x, topY, plan.z);
   // Local +z faces along travel, so the box's length axis (x) spans the road.
   bar.rotation.y = plan.heading;
@@ -958,23 +1030,24 @@ function buildTunnels(
   return group;
 }
 
-export function buildTrack(def: TrackDef, spline: Spline): THREE.Group {
+export function buildTrack(def: TrackDef, spline: Spline, ctx?: TrackRenderContext): THREE.Group {
   const group = new THREE.Group();
   const theme = def.theme;
   const surface: OffroadSurface = def.offroadSurface ?? DECK_SURFACE;
+  // M15 PBR surfaces from the committed texture sets; undefined keeps
+  // every material exactly as M14 built it (procedural fallback).
+  const surfaces: TrackSurfaces | undefined = ctx
+    ? createTrackSurfaces(def, ctx.assets, ctx.preset)
+    : undefined;
 
   // Ground. Ground tracks sit their terrain plane at the off-road surface
   // height (M9); deck tracks keep the plane far below the skyway. Shared
   // with the solids planner so pillar/prop bases match (M11 fix).
+  // M15: with the asset bundle present, ground tracks get a displaced
+  // heightmap terrain instead of the plane (added after `routes` below,
+  // since the field needs every route's centre line); the flat plane
+  // remains for deck tracks and the procedural fallback.
   const groundY = propGroundY(surface);
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(CONFIG.track.groundSize, CONFIG.track.groundSize),
-    new THREE.MeshStandardMaterial({ color: theme.groundColor, roughness: 1 }),
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = groundY;
-  ground.receiveShadow = true;
-  group.add(ground);
 
   // Alternative routes (M11 §4.4): open branch splines, built with the
   // same roadway builder. Each route's walls are cut where another route's
@@ -984,6 +1057,33 @@ export function buildTrack(def: TrackDef, spline: Spline): THREE.Group {
   const branchDefs = def.altRoutes ?? [];
   for (const alt of branchDefs) {
     routes.push(new Spline(alt.points, CONFIG.track.samplesPerSegment, false));
+  }
+
+  // M15 terrain: flat within every route's prop band, hills beyond. When
+  // it builds, it replaces the flat ground plane entirely.
+  const sceneryStyle = def.scenery ?? 'forest';
+  const terrainField = ctx ? makeTerrainField(def.id, sceneryStyle, surface.kind, routes) : null;
+  const terrain = terrainField
+    ? buildTerrain(
+        terrainField,
+        sceneryStyle === 'desert' ? 'desert' : 'forest',
+        ctx!.assets,
+        ctx!.preset,
+        groundY,
+      )
+    : null;
+  if (terrain) {
+    group.add(terrain);
+  } else {
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(CONFIG.track.groundSize, CONFIG.track.groundSize),
+      surfaces?.ground ??
+        new THREE.MeshStandardMaterial({ color: theme.groundColor, roughness: 1 }),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = groundY;
+    ground.receiveShadow = true;
+    group.add(ground);
   }
 
   // Over/under crossing cuts (M13 fix), shared by every route: skirt,
@@ -999,6 +1099,8 @@ export function buildTrack(def: TrackDef, spline: Spline): THREE.Group {
       theme,
       cuts,
       routes.slice(1),
+      0,
+      surfaces,
     ),
   );
   routes.slice(1).forEach((branch, i) => {
@@ -1011,6 +1113,7 @@ export function buildTrack(def: TrackDef, spline: Spline): THREE.Group {
         cuts,
         routes.filter((r) => r !== branch),
         0.015,
+        surfaces,
       ),
     );
   });
@@ -1091,7 +1194,7 @@ export function buildTrack(def: TrackDef, spline: Spline): THREE.Group {
 
   // Roadside scenery (M8): planned off-road, instanced per prop kind. Props
   // stand on the terrain plane (ground tracks) or the world floor.
-  group.add(buildSceneryForTrack(def, spline, groundY, routes.slice(1)));
+  group.add(buildSceneryForTrack(def, spline, groundY, routes.slice(1), ctx?.assets));
 
   // M13 flora: tree variety, bushes, flowers and grass beyond kart reach
   // (separate seeded stream; no collision, no AI presence). Sways in the

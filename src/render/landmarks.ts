@@ -27,6 +27,15 @@ export interface LandmarkHandles {
   update: (elapsed: number, dt: number) => void;
 }
 
+/**
+ * Collects one root Object3D per landmark so buildLandmarks can wrap
+ * each in a THREE.LOD (M15 Phase D). Anything a builder does not push
+ * here (e.g. track-wide instanced fences) bypasses LOD.
+ */
+interface LandmarkSink {
+  add(object: THREE.Object3D): void;
+}
+
 /** Build every landmark mesh for a track (deterministic, from the plan). */
 export function buildLandmarks(
   def: TrackDef,
@@ -37,14 +46,26 @@ export function buildLandmarks(
   const plan = planLandmarksForTrack(def, spline, extraRoutes);
   const group = new THREE.Group();
   const animators: ((elapsed: number, dt: number) => void)[] = [];
+  const roots: THREE.Object3D[] = [];
+  const sink: LandmarkSink = { add: (root) => roots.push(root) };
 
-  if (plan.farm) buildFarm(plan, group, animators);
-  if (plan.grandstand) buildGrandstand(plan, group, animators);
-  if (plan.waterTower) buildWaterTower(plan, group);
-  if (plan.mine) buildMine(plan, group);
-  if (plan.arches.length > 0) buildArches(plan, group);
-  if (plan.platforms.length > 0) buildPlatforms(plan, theme, group, animators);
+  if (plan.farm) buildFarm(plan, sink, animators);
+  if (plan.grandstand) buildGrandstand(plan, sink, animators);
+  if (plan.waterTower) buildWaterTower(plan, sink);
+  if (plan.mine) buildMine(plan, sink);
+  if (plan.arches.length > 0) buildArches(plan, sink);
+  if (plan.platforms.length > 0) buildPlatforms(plan, theme, sink, animators);
   if (plan.fences.length > 0) buildFences(plan, group);
+
+  // M15 Phase D LOD: beyond CONFIG.lod.landmarkNear each landmark swaps
+  // to a flat impostor box sized to its bounds. The renderer updates
+  // THREE.LOD automatically each frame (level choice is visibility
+  // toggling, so shadow maps follow the active level too). Flat or tiny
+  // landmarks (the pond disc) skip the wrapper.
+  for (const root of roots) {
+    const lod = wrapInLod(root);
+    group.add(lod ?? root);
+  }
 
   const update = (elapsed: number, dt: number): void => {
     for (const animate of animators) animate(elapsed, dt);
@@ -52,11 +73,48 @@ export function buildLandmarks(
   return { group, update };
 }
 
+/**
+ * Wrap a landmark root in a LOD with a themed impostor box, or return
+ * null when the landmark is too flat/small to benefit. The impostor is
+ * tinted with the root's first mesh material colour so it still reads
+ * as the landmark (barn red, steel tower, rock arch) at distance.
+ */
+function wrapInLod(root: THREE.Object3D): THREE.LOD | null {
+  root.updateWorldMatrix(true, true);
+  const box = new THREE.Box3().setFromObject(root);
+  const size = box.getSize(new THREE.Vector3());
+  if (size.y < 1 || size.x < 2 || size.z < 2) return null;
+
+  const centre = box.getCenter(new THREE.Vector3());
+  let tint: number | null = null;
+  root.traverse((obj) => {
+    if (tint !== null) return;
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+    const first = Array.isArray(mat) ? mat[0] : mat;
+    const color = (first as THREE.MeshStandardMaterial | undefined)?.color;
+    if (color) tint = color.getHex();
+  });
+  const impostor = new THREE.Mesh(
+    new THREE.BoxGeometry(size.x, size.y, size.z),
+    new THREE.MeshStandardMaterial({ color: tint ?? 0x8a8578, roughness: 0.9 }),
+  );
+  impostor.position.copy(centre);
+  impostor.castShadow = true;
+
+  const lod = new THREE.LOD();
+  lod.addLevel(root, 0);
+  // Hysteresis avoids flicker at the swap distance.
+  lod.addLevel(impostor, CONFIG.lod.landmarkNear, 0.1);
+  return lod;
+}
+
 // ---- Meadow: farm ---------------------------------------------------------
 
 function buildFarm(
   plan: LandmarkPlan,
-  group: THREE.Group,
+  sink: LandmarkSink,
   animators: ((elapsed: number, dt: number) => void)[],
 ): void {
   const farm = plan.farm!;
@@ -95,7 +153,7 @@ function buildFarm(
   );
   door.position.set(0, g.barnHeight * 0.28, g.barnDepth / 2 + 0.05);
   barn.add(door);
-  group.add(barn);
+  sink.add(barn);
 
   // Windmill: tapered tower + spinning four-blade rotor.
   const millMat = new THREE.MeshStandardMaterial({ color: 0xcfc4a8, roughness: 0.9 });
@@ -119,7 +177,7 @@ function buildFarm(
     rotor.add(arm);
   }
   mill.add(rotor);
-  group.add(mill);
+  sink.add(mill);
   animators.push((_elapsed, dt) => {
     rotor.rotation.z += dt * g.windmillSpinHz * Math.PI * 2;
   });
@@ -135,14 +193,14 @@ function buildFarm(
   );
   pond.rotation.x = -Math.PI / 2;
   pond.position.set(parts.pond.x, farm.y + 0.04, parts.pond.z);
-  group.add(pond);
+  sink.add(pond);
 }
 
 // ---- Meadow: grandstand + crowd -------------------------------------------
 
 function buildGrandstand(
   plan: LandmarkPlan,
-  group: THREE.Group,
+  sink: LandmarkSink,
   animators: ((elapsed: number, dt: number) => void)[],
 ): void {
   const stand = plan.grandstand!;
@@ -217,12 +275,12 @@ function buildGrandstand(
     crowd.instanceMatrix.needsUpdate = true;
   });
 
-  group.add(standGroup);
+  sink.add(standGroup);
 }
 
 // ---- Desert: water tower, mine, arches -------------------------------------
 
-function buildWaterTower(plan: LandmarkPlan, group: THREE.Group): void {
+function buildWaterTower(plan: LandmarkPlan, sink: LandmarkSink): void {
   const tower = plan.waterTower!;
   const g = CONFIG.landmarks.waterTower;
   const steelMat = new THREE.MeshStandardMaterial({
@@ -259,10 +317,10 @@ function buildWaterTower(plan: LandmarkPlan, group: THREE.Group): void {
   );
   roof.position.y = g.legHeight + g.tankHeight + g.tankHeight * 0.25;
   t.add(roof);
-  group.add(t);
+  sink.add(t);
 }
 
-function buildMine(plan: LandmarkPlan, group: THREE.Group): void {
+function buildMine(plan: LandmarkPlan, sink: LandmarkSink): void {
   const mine = plan.mine!;
   const g = CONFIG.landmarks.mine;
   const frameMat = new THREE.MeshStandardMaterial({ color: 0x6b4a2c, roughness: 0.9 });
@@ -319,10 +377,10 @@ function buildMine(plan: LandmarkPlan, group: THREE.Group): void {
   }
   sleepers.instanceMatrix.needsUpdate = true;
   m.add(sleepers);
-  group.add(m);
+  sink.add(m);
 }
 
-function buildArches(plan: LandmarkPlan, group: THREE.Group): void {
+function buildArches(plan: LandmarkPlan, sink: LandmarkSink): void {
   const g = CONFIG.landmarks.arch;
   const rockMat = new THREE.MeshStandardMaterial({
     color: CONFIG.scenery.colors.rock,
@@ -330,13 +388,16 @@ function buildArches(plan: LandmarkPlan, group: THREE.Group): void {
     roughness: 1,
   });
   for (const arch of plan.arches) {
+    // One group per arch (torus + feet) so the LOD wrapper can swap the
+    // whole arch for an impostor box at distance.
+    const archGroup = new THREE.Group();
     // Half torus standing on its feet: span across local X.
     const geo = new THREE.TorusGeometry(g.span / 2, g.thickness / 2, 7, 14, Math.PI);
     const mesh = new THREE.Mesh(geo, rockMat);
     mesh.position.set(arch.x, arch.y, arch.z);
     mesh.rotation.y = arch.yaw;
     mesh.castShadow = true;
-    group.add(mesh);
+    archGroup.add(mesh);
     // Buried foot blocks so the arch meets the ground solidly.
     for (const side of [-1, 1]) {
       const foot = new THREE.Mesh(
@@ -348,8 +409,9 @@ function buildArches(plan: LandmarkPlan, group: THREE.Group): void {
         arch.y + 0.4,
         arch.z - Math.sin(arch.yaw) * side * (g.span / 2),
       );
-      group.add(foot);
+      archGroup.add(foot);
     }
+    sink.add(archGroup);
   }
 }
 
@@ -358,7 +420,7 @@ function buildArches(plan: LandmarkPlan, group: THREE.Group): void {
 function buildPlatforms(
   plan: LandmarkPlan,
   theme: TrackTheme,
-  group: THREE.Group,
+  sink: LandmarkSink,
   animators: ((elapsed: number, dt: number) => void)[],
 ): void {
   const g = CONFIG.landmarks.platform;
@@ -394,7 +456,7 @@ function buildPlatforms(
       beacon.position.y = g.thickness / 2 + 2.3;
       plat.add(beacon);
     }
-    group.add(plat);
+    sink.add(plat);
     const baseY = p.y;
     animators.push((elapsed) => {
       plat.position.y =

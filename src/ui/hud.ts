@@ -97,6 +97,8 @@ export class Hud {
   private readonly fpsEl: HTMLElement;
   /** Timestamp of the last FPS readout refresh (throttled). */
   private fpsShownAt = 0;
+  /** F3 (M15) toggles the FPS readout; starts visible (M8 behaviour). */
+  private fpsVisible = true;
 
   /**
    * Minimap track segments in canvas coordinates, sorted by world height
@@ -261,15 +263,18 @@ export class Hud {
     }
 
     // FPS readout (M8): refreshed at most every hudFpsIntervalSec; the
-    // element stays hidden when the interval is 0.
+    // element stays hidden when the interval is 0. F3 (M15) toggles the
+    // readout; it starts visible (M8 behaviour).
     const interval = CONFIG.performance.hudFpsIntervalSec;
-    if (interval > 0) {
+    if (interval > 0 && this.fpsVisible) {
       const now = performance.now();
       if (now - this.fpsShownAt >= interval * 1000) {
         this.fpsShownAt = now;
         this.fpsEl.hidden = false;
         this.fpsEl.textContent = `${Math.round(state.fps)} FPS`;
       }
+    } else {
+      this.fpsEl.hidden = true;
     }
 
     this.drawMinimap(state.karts);
@@ -277,6 +282,13 @@ export class Hud {
 
   show(visible: boolean): void {
     this.root.classList.toggle('hidden', !visible);
+  }
+
+  /** F3 (M15): toggle the FPS readout. Returns the new visibility. */
+  toggleFps(): boolean {
+    this.fpsVisible = !this.fpsVisible;
+    this.fpsEl.hidden = !this.fpsVisible;
+    return this.fpsVisible;
   }
 
   dispose(): void {

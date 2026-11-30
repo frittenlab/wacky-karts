@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import type { KartBodyId } from '../../config';
-import { darkMat, liveryMaterial, tailMat } from '../materials';
+import { CONFIG, type KartBodyId } from '../../config';
+import { darkMat, liveryMaterial, tailMat, tintOf } from '../materials';
+import type { AssetLibrary } from '../assets';
 
 /**
  * The four kart bodies (PLAN.md M14), all built from primitives with the
@@ -18,6 +19,10 @@ export interface KartBodyModel {
   readonly group: THREE.Group;
   /** Where the driver sits, in body-local space. */
   readonly seat: THREE.Vector3;
+  /** Scale the driver model must mount at (1 for primitives; the glTF
+   * bodies scale the whole kart, and the Kenney characters are sized for
+   * their karts natively). */
+  readonly driverScale: number;
   /** Yaw the front wheels; angle is the steer input [-1, 1]. */
   setSteer(angle: number): void;
   /** Roll the wheels by the distance travelled (u). */
@@ -109,6 +114,7 @@ function build(
   return {
     group,
     seat: new THREE.Vector3(...spec.seat),
+    driverScale: 1,
     setSteer(angle: number): void {
       // Positive yaw turns left in this frame; steer +1 = right.
       for (const steer of frontSteerGroups) steer.rotation.y = -angle * 0.45;
@@ -267,7 +273,114 @@ function buildDrifter(color: number): KartBodyModel {
 }
 
 /** Build the visual for one kart body in a livery colour. */
-export function createKartBody(bodyId: KartBodyId, color: number): KartBodyModel {
+// --- M15 glTF bodies (Kenney car-kit) -----------------------------
+//
+// With the asset bundle present the four bodies come from the committed
+// GLBs (ASSETS.md): a SkeletonUtils clone scaled so the wheels touch the
+// ground at the radius each primitive spec tuned (ride height and
+// relative bulk stay as M14), the driver mounted at Kenney's baked
+// `character` node. Wheel nodes steer and spin in place (Euler order
+// YXZ = yaw first, then roll about the yawed axle). Clones share the
+// library template's geometries; only livery-tinted material copies are
+// created, cached per body + colour like liveryMaterial (M8 discipline:
+// rosters stay cheap to build and nothing per-kart needs freeing).
+
+/** Wheel radius of the committed karts, after pipeline processing. */
+const GLTF_WHEEL_RADIUS = CONFIG.assets.kartWheelRadius;
+
+/** Per-body scale: primitive spec wheel radius / native wheel radius. */
+const GLTF_BODY_SCALE: Record<KartBodyId, number> = {
+  classic: 0.36 / GLTF_WHEEL_RADIUS,
+  dart: 0.3 / GLTF_WHEEL_RADIUS,
+  bruiser: 0.46 / GLTF_WHEEL_RADIUS,
+  drifter: 0.34 / GLTF_WHEEL_RADIUS,
+};
+
+/** Livery-tinted copies of each kart template's materials. */
+const kartLiveries = new Map<string, Map<THREE.Material, THREE.MeshStandardMaterial>>();
+
+function createGltfBody(
+  bodyId: KartBodyId,
+  color: number,
+  assets: AssetLibrary,
+): KartBodyModel | null {
+  const kart = assets.cloneKart(bodyId);
+  if (!kart) return null;
+
+  const group = new THREE.Group();
+  // Yaw first, then pitch/roll: matches the primitive bodies (M9).
+  group.rotation.order = 'YXZ';
+  const scale = GLTF_BODY_SCALE[bodyId];
+  const rig = new THREE.Group();
+  rig.scale.setScalar(scale);
+  rig.add(kart.scene);
+  group.add(rig);
+  // Detached updateMatrixWorld still resolves world positions through
+  // the rig's scale, so the seat lands in body-local space.
+  rig.updateMatrixWorld(true);
+
+  // Wheels by node name (wheel-front-left, ...); everything else is the
+  // chassis and gets the livery tint. All meshes cast shadows.
+  const wheels: THREE.Object3D[] = [];
+  const fronts: THREE.Object3D[] = [];
+  const cacheKey = `${bodyId}:${color}`;
+  let liveries = kartLiveries.get(cacheKey);
+  if (!liveries) {
+    liveries = new Map();
+    kartLiveries.set(cacheKey, liveries);
+  }
+  const tint = tintOf(color);
+  kart.scene.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) obj.castShadow = true;
+    if (!obj.name.startsWith('wheel-')) {
+      if (obj instanceof THREE.Mesh && !Array.isArray(obj.material)) {
+        const source = obj.material as THREE.MeshStandardMaterial;
+        let tinted = liveries.get(source);
+        if (!tinted) {
+          tinted = source.clone();
+          tinted.color.copy(tint);
+          liveries.set(source, tinted);
+        }
+        obj.material = tinted;
+      }
+      return;
+    }
+    obj.rotation.order = 'YXZ';
+    wheels.push(obj);
+    if (obj.name.startsWith('wheel-front')) fronts.push(obj);
+  });
+
+  // Driver seat: Kenney bakes the mount point for their mini characters
+  // (which is exactly what our drivers are), so it is always a fit.
+  const mount = kart.scene.getObjectByName('character');
+  const seat = mount
+    ? mount.getWorldPosition(new THREE.Vector3())
+    : new THREE.Vector3(0, 0.4 * scale, -0.1 * scale);
+
+  return {
+    group,
+    seat,
+    driverScale: scale,
+    setSteer(angle: number): void {
+      for (const wheel of fronts) wheel.rotation.y = -angle * 0.45;
+    },
+    spinWheels(distance: number): void {
+      // Wheel radius in body-local space (the rig scales it down again).
+      const delta = distance / (GLTF_WHEEL_RADIUS * scale);
+      for (const wheel of wheels) wheel.rotation.x += delta;
+    },
+  };
+}
+
+export function createKartBody(
+  bodyId: KartBodyId,
+  color: number,
+  assets?: AssetLibrary,
+): KartBodyModel {
+  // M15: committed glTF models when the bundle is present; the primitive
+  // bodies below stay as the procedural fallback (M15 gate).
+  const gltf = assets ? createGltfBody(bodyId, color, assets) : null;
+  if (gltf) return gltf;
   switch (bodyId) {
     case 'dart':
       return buildDart(color);

@@ -20,6 +20,13 @@ import { AudioSystem } from '../audio/system';
 import { Music } from '../audio/music';
 import { Sfx } from '../audio/sfx';
 import { loadAudioSettings, saveAudioSettings, type AudioSettings } from '../audio/settings';
+import {
+  isGraphicsQuality,
+  loadGraphicsSettings,
+  saveGraphicsSettings,
+  type GraphicsSettings,
+} from '../render/graphicsSettings';
+import type { AssetLibrary } from '../render/assets';
 import { podiumFanfare, resultsCalm, resultsHappy, songForTrack, titleTheme } from '../audio/songs';
 import { Hud } from '../ui/hud';
 import { ResultsScreen } from '../ui/results';
@@ -81,6 +88,7 @@ export class Game {
   private readonly audio: AudioSystem;
   private readonly sfx: Sfx;
   private readonly music: Music;
+  private graphicsSettings: GraphicsSettings;
   private readonly optionsScreen: OptionsScreen;
   /** Live volume settings; mutated by the options screen. */
   private audioSettings: AudioSettings;
@@ -139,15 +147,25 @@ export class Game {
       const on = this.view.toggleDebug();
       console.info(`[game] debug overlay ${on ? 'on' : 'off'}`);
     }
+    // F3 toggles the M8 FPS readout (M15 key binding).
+    if ((event as KeyboardEvent).code === 'F3') {
+      const on = this.hud.toggleFps();
+      console.info(`[game] fps readout ${on ? 'on' : 'off'}`);
+    }
   };
 
-  constructor(container: HTMLElement) {
-    this.view = new RaceView(container);
+  constructor(container: HTMLElement, assets?: AssetLibrary) {
+    this.view = new RaceView(container, assets ?? undefined);
 
     this.audioSettings = loadAudioSettings();
     this.audio = new AudioSystem(this.audioSettings);
     this.sfx = new Sfx(this.audio);
     this.music = new Music(this.audio);
+    this.graphicsSettings = loadGraphicsSettings(
+      undefined,
+      this.view.softwareGL ? 'low' : CONFIG.graphics.defaultQuality,
+    );
+    this.view.applyGraphicsSettings(this.graphicsSettings);
 
     this.karts = [];
     this.rebuildKarts();
@@ -158,7 +176,7 @@ export class Game {
     this.title = new TitleScreen(container);
     this.mainMenu = new MainMenu(container);
     this.setupScreen = new SetupScreen(container, TRACKS);
-    this.selectScreen = new SelectScreen(container);
+    this.selectScreen = new SelectScreen(container, assets ?? undefined);
     this.controlsScreen = new ControlsScreen(container);
     this.optionsScreen = new OptionsScreen(container);
     this.gpScreens = new GpScreens(container);
@@ -445,7 +463,10 @@ export class Game {
               break;
             case 3:
               this.mainMenu.hide();
-              this.optionsScreen.show(this.audioSettings);
+              this.optionsScreen.show({
+                ...this.audioSettings,
+                quality: this.graphicsSettings.quality,
+              });
               this.setState('options');
               break;
           }
@@ -536,7 +557,7 @@ export class Game {
         if (this.input.justPressed('menuRight')) this.adjust(1);
         if (this.input.justPressed('confirm') && this.optionsScreen.confirm()) {
           this.sfx.menuConfirm();
-          this.applyAudioSettings(this.optionsScreen.settings);
+          this.applyOptionSettings(this.optionsScreen.settings);
         }
         if (this.input.justPressed('back')) {
           this.sfx.menuConfirm();
@@ -976,6 +997,17 @@ export class Game {
     saveAudioSettings(this.audioSettings);
   }
 
+  /** Applies and persists the options screen's settings (M10 audio +
+   * M15 graphics quality). Called on every adjust for live preview. */
+  private applyOptionSettings(settings: AudioSettings & { quality: string }): void {
+    this.applyAudioSettings(settings);
+    if (isGraphicsQuality(settings.quality)) {
+      this.graphicsSettings = { quality: settings.quality };
+      this.view.applyGraphicsSettings(this.graphicsSettings);
+      saveGraphicsSettings(this.graphicsSettings);
+    }
+  }
+
   private playRaceSounds(prevRolling: boolean): void {
     const race = this.race!;
     const player = this.player;
@@ -1032,7 +1064,7 @@ export class Game {
     this.sfx.menuTick();
     if (this.state === 'options') {
       this.optionsScreen.adjust(delta);
-      this.applyAudioSettings(this.optionsScreen.settings);
+      this.applyOptionSettings(this.optionsScreen.settings);
     } else {
       this.setupScreen.adjust(delta);
     }

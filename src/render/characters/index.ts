@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { CONFIG } from '../../config';
 import { clamp } from '../../core/math';
-import { darkMat, liveryMaterial, skinMat } from '../materials';
+import { darkMat, liveryMaterial, skinMat, tintOf } from '../materials';
+import type { AssetLibrary } from '../assets';
 
 /**
  * The 8 character drivers (PLAN.md M14), each built from primitives with a
@@ -309,10 +311,154 @@ function buildRookie(group: THREE.Group, livery: THREE.Material): Rig {
   return rig;
 }
 
+// --- M15 glTF drivers (Kenney Mini Characters) ------------------------------
+//
+// With the asset bundle present the eight drivers come from the committed
+// rigged GLBs (ASSETS.md): a SkeletonUtils clone (clips rebind to it by
+// node name), an AnimationMixer playing the baked clips - `drive` while
+// racing, `fall` while flailing, `emote-yes`/`emote-no` for the finish,
+// `jump` as a landing one-shot - and lean / look-back applied on a
+// wrapper group so it never fights the clip-animated bones. The body
+// mesh's material gets a livery-tinted copy, cached per character +
+// colour; geometries and the other materials stay shared with the
+// library template (M8 discipline).
+
+/** Livery-tinted copies of each character template's body-mesh material. */
+const characterLiveries = new Map<string, Map<THREE.Material, THREE.MeshStandardMaterial>>();
+
+/** Which baked clip loops for the given state (see update). */
+function baseClipFor(s: DriverAnimState): string {
+  if (s.finishPlace !== null) return s.finishPlace <= 3 ? 'emote-yes' : 'emote-no';
+  if (s.flailing) return 'fall';
+  return 'drive';
+}
+
+function createGltfDriver(
+  characterId: string,
+  color: number,
+  assets: AssetLibrary,
+  scale: number,
+): DriverModel | null {
+  // Roster ids are capitalised names for the AI ('Volt'), lowercase for
+  // the player ('rookie'); the asset keys are lowercase (primitive path
+  // lowercases too).
+  const key = characterId.toLowerCase();
+  const model = assets.cloneCharacter(key);
+  if (!model) return null;
+
+  const group = new THREE.Group();
+  const tilt = new THREE.Group();
+  group.add(tilt);
+  const scene = model.scene;
+  // The models' origin is at the feet; mounting at the kart's baked
+  // `character` node with the kart's scale is the Kenney-designed fit.
+  scene.scale.setScalar(scale);
+  tilt.add(scene);
+
+  const mixer = new THREE.AnimationMixer(scene);
+  const actions = new Map<string, THREE.AnimationAction>();
+  for (const clip of model.animations) {
+    const action = mixer.clipAction(clip);
+    if (clip.name === 'jump') {
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
+    }
+    actions.set(clip.name, action);
+  }
+  let current: THREE.AnimationAction | null = null;
+  let currentName: string | null = null;
+  let idleWeight = 0;
+  const idleAction = actions.get('idle');
+  const fadeTo = (name: string): void => {
+    const next = actions.get(name);
+    if (!next || currentName === name) return;
+    next.reset().play();
+    if (current) next.crossFadeFrom(current, 0.15, false);
+    current = next;
+    currentName = name;
+  };
+
+  // Livery tint on the body mesh only; the head keeps its own colours.
+  const cacheKey = `${key}:${color}`;
+  let liveries = characterLiveries.get(cacheKey);
+  if (!liveries) {
+    liveries = new Map();
+    characterLiveries.set(cacheKey, liveries);
+  }
+  const tint = tintOf(color);
+  scene.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    obj.castShadow = true;
+    if (obj.name !== 'body-mesh' || Array.isArray(obj.material)) return;
+    const source = obj.material as THREE.MeshStandardMaterial;
+    let tinted = liveries.get(source);
+    if (!tinted) {
+      tinted = source.clone();
+      tinted.color.copy(tint);
+      liveries.set(source, tinted);
+    }
+    obj.material = tinted;
+  });
+
+  let lean = 0;
+  let lookYaw = 0;
+  let jumpFor = 0;
+  const jumpClip = model.animations.find((clip) => clip.name === 'jump');
+
+  return {
+    group,
+    update(dt: number, s: DriverAnimState): void {
+      mixer.update(dt);
+      const smooth = 1 - Math.exp(-12 * dt);
+
+      // Lean into the turn / look back over the shoulder, on the wrapper
+      // (the clips own the bones).
+      lean += (clamp(s.lean, -1, 1) * 0.3 - lean) * smooth;
+      tilt.rotation.z = -lean;
+      lookYaw += ((s.lookBack ? 1.05 : 0) - lookYaw) * smooth;
+      tilt.rotation.y = lookYaw;
+
+      if (jumpFor > 0) {
+        jumpFor -= dt;
+        return; // landing one-shot holds the stage
+      }
+      if (s.landing > 0 && jumpClip) {
+        fadeTo('jump');
+        jumpFor = jumpClip.duration;
+        return;
+      }
+      fadeTo(baseClipFor(s));
+      // The baked `drive` clip is a static hold pose; blend a little
+      // `idle` on top so the driver breathes while racing. The mixer
+      // normalises weights across the active actions, so this layers
+      // instead of replacing.
+      if (idleAction) {
+        const want = currentName === 'drive' ? CONFIG.assets.driverIdleBlend : 0;
+        idleWeight += (want - idleWeight) * smooth;
+        idleAction.setEffectiveWeight(idleWeight);
+        if (!idleAction.isRunning()) idleAction.play();
+      }
+    },
+  };
+}
+
 // --- Factory + shared animation ----------------------------------------------
 
-/** Build one driver. `color` is the kart/character livery colour. */
-export function createDriverModel(characterId: string, color: number): DriverModel {
+/**
+ * Build one driver. `color` is the kart/character livery colour; with
+ * `assets` (M15) the committed glTF model is used, mounted at `scale`
+ * (the glTF kart path's driver scale).
+ */
+export function createDriverModel(
+  characterId: string,
+  color: number,
+  assets?: AssetLibrary,
+  scale = 1,
+): DriverModel {
+  // M15: committed glTF models when the bundle is present; the primitive
+  // rig below stays as the procedural fallback (M15 gate).
+  const gltf = assets ? createGltfDriver(characterId, color, assets, scale) : null;
+  if (gltf) return gltf;
   const group = new THREE.Group();
   const livery = liveryMaterial(color);
   const key = characterId.toLowerCase();

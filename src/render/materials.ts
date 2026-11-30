@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import { CONFIG } from '../config';
+import type { TrackDef } from '../track/TrackDef';
+import { DECK_SURFACE } from '../track/surface';
+import type { AssetLibrary, SurfaceTextureSet } from './assets';
+import type { GraphicsPreset } from './graphicsSettings';
 
 /**
  * Shared flat-shaded materials for procedural kart and character models
@@ -40,4 +45,147 @@ export function liveryMaterial(color: number): THREE.MeshStandardMaterial {
     liveryMaterials.set(color, mat);
   }
   return mat;
+}
+
+// ---------------------------------------------------------------------------
+// PBR track surfaces (M15)
+// ---------------------------------------------------------------------------
+
+/**
+ * PBR track surface materials (PLAN.md §7 M15): wraps the committed KTX2
+ * texture sets (see ASSETS.md) in themed MeshStandardMaterials for the
+ * road ribbon, the runoff skirt and the ground plane.
+ *
+ * Fallback rule: when the asset bundle is missing (or a set failed to
+ * load), every getter returns exactly the pre-M15 flat material, so the
+ * game looks like M14 and stays fully playable (M15 gate).
+ *
+ * Texture clones: repeats differ per surface, and `repeat` lives on the
+ * Texture, not the material - so each material gets its own clone. Clones
+ * share the underlying GPU upload (same Source), and
+ * raceView.disposeTrackVisuals() disposes them with the track.
+ */
+
+export interface TrackSurfaces {
+  road: THREE.MeshStandardMaterial;
+  skirt: THREE.MeshStandardMaterial;
+  /** Curb material (textured asphalt/concrete, striped via vertex colors). */
+  curb: THREE.MeshStandardMaterial;
+  /** Ground plane material, or null to keep the flat themed one. */
+  ground: THREE.MeshStandardMaterial | null;
+}
+
+/** Tint a colour toward white (see CONFIG.graphics.textureTintLerp); used
+ * for textured surfaces (theme grounds, M15 glTF liveries) so the colour
+ * reads as the team/theme shade while the colormap stays visible. */
+export function tintOf(color: number): THREE.Color {
+  return new THREE.Color(color).lerp(new THREE.Color(0xffffff), CONFIG.graphics.textureTintLerp);
+}
+
+/** Clone the set's maps with a shared repeat, tinting the albedo. Low
+ * quality keeps the albedo only (normal/roughness maps skipped). */
+function texturedStandard(
+  set: SurfaceTextureSet,
+  tint: THREE.Color,
+  repeatX: number,
+  repeatY: number,
+  preset: GraphicsPreset,
+  params: THREE.MeshStandardMaterialParameters,
+): THREE.MeshStandardMaterial {
+  const map = set.map.clone();
+  const maps: THREE.Texture[] = [map];
+  const full = preset.textureDetail === 'full';
+  const normalMap = full ? set.normalMap.clone() : null;
+  const roughnessMap = full ? set.roughnessMap.clone() : null;
+  if (normalMap) maps.push(normalMap);
+  if (roughnessMap) maps.push(roughnessMap);
+  for (const tex of maps) {
+    tex.repeat.set(repeatX, repeatY);
+    tex.anisotropy = preset.anisotropy;
+    tex.needsUpdate = true;
+  }
+  return new THREE.MeshStandardMaterial({
+    ...params,
+    map,
+    normalMap: normalMap ?? undefined,
+    roughnessMap: roughnessMap ?? undefined,
+    color: tint,
+  });
+}
+
+/**
+ * Build the three surface materials for a track. `assets` null or a set
+ * missing -> flat materials identical to the M14 builders.
+ */
+export function createTrackSurfaces(
+  def: TrackDef,
+  assets: AssetLibrary | null,
+  preset: GraphicsPreset,
+): TrackSurfaces {
+  const theme = def.theme;
+  const surface = def.offroadSurface ?? DECK_SURFACE;
+  // Road set: decks read as concrete, ground tracks as asphalt.
+  const roadSet = surface.kind === 'deck' ? 'concrete' : 'asphalt';
+  // Off-road set by scenery style; the neon deck keeps its flat ground
+  // plane (it sits far below the skyway and is barely visible).
+  const groundSet = def.scenery === 'forest' ? 'grass' : def.scenery === 'desert' ? 'sand' : null;
+
+  const road = assets?.textureSet(roadSet);
+  const ground = groundSet ? assets?.textureSet(groundSet) : null;
+  const g = CONFIG.graphics;
+
+  return {
+    road: road
+      ? texturedStandard(road, tintOf(theme.roadColor), 1, g.roadCrossTiles, preset, {
+          roughness: 0.95,
+          side: THREE.DoubleSide,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: theme.roadColor,
+          roughness: 0.95,
+          side: THREE.DoubleSide,
+        }),
+    // Curbs keep their vertex-color stripes; the asphalt/concrete map just
+    // adds grain (white tint so the stripe colours stay full-value).
+    curb: road
+      ? texturedStandard(road, new THREE.Color(0xffffff), 1, g.roadCrossTiles, preset, {
+          vertexColors: true,
+          roughness: 0.9,
+          side: THREE.DoubleSide,
+          emissive: theme.night ? theme.curbColorA : 0x000000,
+          emissiveIntensity: theme.night ? CONFIG.markings.nightCurbGlow : 0,
+        })
+      : new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.9,
+          side: THREE.DoubleSide,
+          emissive: theme.night ? theme.curbColorA : 0x000000,
+          emissiveIntensity: theme.night ? CONFIG.markings.nightCurbGlow : 0,
+        }),
+    skirt: ground
+      ? texturedStandard(ground, tintOf(theme.groundColor), 1, 1, preset, {
+          roughness: 1,
+          side: THREE.DoubleSide,
+        })
+      : road
+        ? texturedStandard(road, tintOf(theme.roadColor), 1, 1, preset, {
+            roughness: 1,
+            side: THREE.DoubleSide,
+          })
+        : new THREE.MeshStandardMaterial({
+            color: surface.kind === 'ground' ? theme.groundColor : theme.roadColor,
+            roughness: 1,
+            side: THREE.DoubleSide,
+          }),
+    ground: ground
+      ? texturedStandard(
+          ground,
+          tintOf(theme.groundColor),
+          CONFIG.track.groundSize / g.groundTileUnits,
+          CONFIG.track.groundSize / g.groundTileUnits,
+          preset,
+          { roughness: 1 },
+        )
+      : null,
+  };
 }

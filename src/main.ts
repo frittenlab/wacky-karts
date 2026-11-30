@@ -2,6 +2,7 @@ import './ui/styles.css';
 import { GAME_TITLE } from './config';
 import { Game } from './core/Game';
 import { startLoop } from './core/loop';
+import { AssetLibrary } from './render/assets';
 
 declare global {
   interface Window {
@@ -20,7 +21,12 @@ if (!container) {
 document.title = GAME_TITLE;
 
 try {
-  const game = new Game(container);
+  // M15: the committed asset bundle loads in the background; the title
+  // screen appears immediately and the game stays fully procedural until
+  // (and unless) the library reports ready.
+  const assets = new AssetLibrary();
+  const game = new Game(container, assets);
+  void assets.preload();
   if (import.meta.env.DEV) {
     window.__game = game;
   }

@@ -720,4 +720,4 @@ Goal: a rich, textured look in the spirit of Tux Racer and newer kart racers, re
 - [x] M12 Faster game, difficulty levels and aggressive AI
 - [x] M13 Scenery, sky, banners and rename to Wacky Karts
 - [x] M14 Characters and karts
-- [ ] M15 Graphics upgrade
+- [x] M15 Graphics upgrade

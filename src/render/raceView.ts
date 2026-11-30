@@ -5,15 +5,18 @@ import type { Kart, KartRenderState } from '../kart/Kart';
 import type { ItemRenderState } from '../items/ItemSystem';
 import type { HazardRenderState } from '../track/hazards';
 import type { Spline } from '../track/spline';
-import type { TrackDef } from '../track/TrackDef';
+import type { SceneryStyle, TrackDef } from '../track/TrackDef';
 import { DECK_SURFACE, type OffroadSurface } from '../track/surface';
 import { ChaseCamera } from './ChaseCamera';
 import { createKartModel, type KartModel } from './kartModel';
+import { AmbientSand, KartParticles } from './particles';
 import { Renderer } from './Renderer';
 import { createSky, type SkyHandles } from './sky';
 import { DriftSparks } from './sparks';
 import { buildTrack } from './TrackBuilder';
 import { DebugOverlay, type DebugTelemetry } from './debugOverlay';
+import type { AssetLibrary } from './assets';
+import type { GraphicsSettings } from './graphicsSettings';
 
 /**
  * Rendering side of a race (PLAN.md §4.9 layering rule): owns the Renderer,
@@ -27,6 +30,8 @@ import { DebugOverlay, type DebugTelemetry } from './debugOverlay';
 interface KartVisual {
   model: KartModel;
   sparks: DriftSparks;
+  /** Off-road dust + boost flames (M15 Phase D). */
+  particles: KartParticles;
   shield: THREE.Mesh;
   /** Rescue light beam shown while the kart waits to respawn (M9). */
   beam: THREE.Mesh;
@@ -43,16 +48,24 @@ export class RaceView {
   private readonly renderer: Renderer;
   private readonly chaseCamera: ChaseCamera;
   private readonly debug: DebugOverlay;
+  /** Committed asset bundle (M15); null stays procedural. */
+  private readonly assets: AssetLibrary | null;
   private readonly visuals: KartVisual[] = [];
   private trackGroup: THREE.Group | null = null;
   /** M13 sky (dome, clouds, distant layers); disposed with the track. */
   private sky: SkyHandles | null = null;
+  /** Ambient sand drifting around the camera (desert tracks, Phase D). */
+  private ambientSand: AmbientSand | null = null;
+  /** Scenery style of the loaded track (dust colour, ambient sand). */
+  private sceneryStyle: SceneryStyle = 'forest';
   /** Kart body colours, parallel to `visuals` (for the debug markers). */
   private kartColors: readonly number[] = [];
   /** Off-road surface of the loaded track, for the debug readout (M9). */
   private surface: OffroadSurface = DECK_SURFACE;
   /** Seconds since view creation; drives the invulnerability blink (M9). */
   private clock = 0;
+  /** Smoothed boost state (0-1) driving the Phase D radial blur. */
+  private boostBlur = 0;
   /** Container element (for the DOM name labels, M14). */
   private readonly container: HTMLElement;
   /** Scratch vector for label projection (M14). */
@@ -140,9 +153,10 @@ export class RaceView {
     roughness: 0.8,
   });
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, assets?: AssetLibrary) {
     this.container = container;
-    this.renderer = new Renderer(container);
+    this.assets = assets ?? null;
+    this.renderer = new Renderer(container, assets ?? null);
     this.chaseCamera = new ChaseCamera(this.renderer.camera);
     this.debug = new DebugOverlay(container);
     this.renderer.add(this.debug.group);
@@ -162,14 +176,27 @@ export class RaceView {
   /** Build and add all track meshes for a track definition. */
   loadTrack(def: TrackDef, spline: Spline): void {
     this.disposeTrackVisuals();
-    this.renderer.setTheme(def.theme);
+    this.renderer.setTheme(def.theme, def.id);
     this.beamMaterial.color.set(def.theme.accentColor);
     this.surface = def.offroadSurface ?? DECK_SURFACE;
-    this.trackGroup = buildTrack(def, spline);
+    this.sceneryStyle = def.scenery ?? 'forest';
+    this.trackGroup = buildTrack(def, spline, {
+      assets: this.assets,
+      preset: this.renderer.quality,
+    });
     this.renderer.add(this.trackGroup);
     this.sky = createSky(def.theme, def.scenery ?? 'forest');
     this.renderer.add(this.sky.group);
     this.debug.loadTrack(spline, this.surface);
+
+    // Ambient sand drifts around the camera on desert tracks (Phase D).
+    if (this.sceneryStyle === 'desert' && CONFIG.particles.ambientSandCount > 0) {
+      this.ambientSand = new AmbientSand(
+        this.renderer.quality.particleScale,
+        CONFIG.particles.dustColors.desert ?? 0xd8b878,
+      );
+      this.renderer.add(this.ambientSand.points);
+    }
   }
 
   /**
@@ -183,12 +210,24 @@ export class RaceView {
       this.trackGroup.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           if (!obj.userData.sharedGeometry) obj.geometry.dispose();
+          // Splat-blended terrain keeps extra maps in shader uniforms
+          // (render/terrain.ts); dispose those alongside the material.
+          for (const tex of (obj.userData.disposableTextures as THREE.Texture[]) ?? []) {
+            tex.dispose();
+          }
           const mat = obj.material;
           const mats = Array.isArray(mat) ? mat : [mat];
-          for (const m of mats) {
-            m.map?.dispose();
-            m.emissiveMap?.dispose();
-            m.dispose();
+          // GLB-backed scenery shares its material (and colormap) with the
+          // asset-library template via userData.sharedMaterial; disposing
+          // it would break every later track load.
+          if (!obj.userData.sharedMaterial) {
+            for (const m of mats) {
+              m.map?.dispose();
+              m.normalMap?.dispose();
+              m.roughnessMap?.dispose();
+              m.emissiveMap?.dispose();
+              m.dispose();
+            }
           }
         }
       });
@@ -199,6 +238,11 @@ export class RaceView {
       this.sky.dispose();
       this.sky = null;
     }
+    if (this.ambientSand) {
+      this.renderer.remove(this.ambientSand.points);
+      this.ambientSand.dispose();
+      this.ambientSand = null;
+    }
   }
 
   /** Remove all kart visuals (rosters are rebuilt per race). */
@@ -206,8 +250,10 @@ export class RaceView {
     for (const visual of this.visuals) {
       this.renderer.remove(visual.model.group);
       this.renderer.remove(visual.sparks.object);
+      for (const points of visual.particles.objects) this.renderer.remove(points);
       this.renderer.remove(visual.beam);
       visual.sparks.dispose();
+      visual.particles.dispose();
       visual.label.remove();
     }
     this.visuals.length = 0;
@@ -221,8 +267,12 @@ export class RaceView {
    * (M14).
    */
   addKart(color: number, body: KartBodyId, character: { id: string; name: string }): void {
-    const model = createKartModel(color, body, character.id);
-    const sparks = new DriftSparks();
+    const model = createKartModel(color, body, character.id, this.assets ?? undefined);
+    const particleScale = this.renderer.quality.particleScale;
+    const sparks = new DriftSparks(Math.ceil(36 * particleScale), 70 * particleScale);
+    // No dust-colour entry for a style (the neon deck) means no dust.
+    const dustColors = CONFIG.particles.dustColors as Partial<Record<SceneryStyle, number>>;
+    const particles = new KartParticles(color, dustColors[this.sceneryStyle], particleScale);
     const shield = new THREE.Mesh(this.shieldGeometry, this.shieldMaterial);
     shield.visible = false;
     model.group.add(shield);
@@ -230,6 +280,7 @@ export class RaceView {
     beam.visible = false;
     this.renderer.add(model.group);
     this.renderer.add(sparks.object);
+    for (const points of particles.objects) this.renderer.add(points);
     this.renderer.add(beam);
     const label = document.createElement('div');
     label.className = 'kart-label';
@@ -237,7 +288,7 @@ export class RaceView {
     label.style.color = `#${color.toString(16).padStart(6, '0')}`;
     label.style.display = 'none';
     this.container.appendChild(label);
-    this.visuals.push({ model, sparks, shield, beam, label, prevFalling: false });
+    this.visuals.push({ model, sparks, particles, shield, beam, label, prevFalling: false });
     this.kartColors = [...this.kartColors, color];
     this.debug.setKartColors(this.kartColors);
   }
@@ -250,6 +301,17 @@ export class RaceView {
   /** F4: toggle the M9 debug overlay. Returns the new visibility. */
   toggleDebug(): boolean {
     return this.debug.toggle();
+  }
+
+  /** Install a graphics quality preset (M15); forwards to the Renderer. */
+  applyGraphicsSettings(settings: GraphicsSettings): void {
+    this.renderer.applyQuality(settings);
+  }
+
+  /** True when WebGL runs on a software rasterizer (M15: those machines
+   * default to the Low preset until the user chooses otherwise). */
+  get softwareGL(): boolean {
+    return this.renderer.isSoftwareGL;
   }
 
   /** Smoothed frames per second (M8 performance readout). */
@@ -374,6 +436,7 @@ export class RaceView {
     this.clock += frameDt;
     // Respawn-invulnerability blink (M9): visible ~half the time at blinkHz.
     const blinkOn = Math.floor(this.clock * CONFIG.fall.blinkHz) % 2 === 0;
+    const particleScale = this.renderer.quality.particleScale;
 
     for (let i = 0; i < karts.length; i++) {
       const kart = karts[i]!;
@@ -399,6 +462,17 @@ export class RaceView {
       visual.model.setSteer(s.steerAngle);
       visual.model.spinWheels(kart.speed * frameDt);
       visual.sparks.update(frameDt, s, kart.drifting, kart.driftLevel);
+      // Phase D particles: dust off-road, flames while boosting. A hidden
+      // (respawning/invulnerable-blink) kart stops emitting; live
+      // particles finish their short lives.
+      visual.particles.update(
+        frameDt,
+        s,
+        visible && kart.offRoad,
+        visible && kart.boosting,
+        kart.speed,
+        particleScale,
+      );
       visual.shield.visible = visible && kart.shielded;
 
       // Driver animation (M14): lean into the turn (a drift leans harder),
@@ -436,13 +510,16 @@ export class RaceView {
     this.renderer.updateFollowLight(s.x, s.y, s.z);
     this.chaseCamera.update(frameDt, s, lookBack, player.falling);
 
-    // FOV widens slightly during a boost (PLAN.md §4.9).
+    // FOV widens slightly during a boost (PLAN.md §4.9), and the Phase D
+    // radial blur ramps with the same ease so the two read as one effect.
     const targetFov = player.boosting
       ? CONFIG.renderer.fovDeg * CONFIG.camera.boostFovMul
       : CONFIG.renderer.fovDeg;
     const camera = this.renderer.camera;
     camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-8 * frameDt));
     camera.updateProjectionMatrix();
+    this.boostBlur += ((player.boosting ? 1 : 0) - this.boostBlur) * (1 - Math.exp(-8 * frameDt));
+    this.renderer.setBoostBlur(this.boostBlur);
 
     // M13: the sky follows the camera, and the track's animate hook runs
     // flora sway, landmark movers and neon-board scroll/blink.
@@ -454,7 +531,8 @@ export class RaceView {
     this.renderer.tickPerformance(frameDt);
     this.debug.update(karts, player, telemetry);
     this.updateLabels(karts, player);
-    this.renderer.render();
+    this.ambientSand?.update(frameDt, camera);
+    this.renderer.render(frameDt);
   }
 
   /**
@@ -494,7 +572,10 @@ export class RaceView {
 
   dispose(): void {
     this.disposeTrackVisuals();
-    for (const visual of this.visuals) visual.sparks.dispose();
+    for (const visual of this.visuals) {
+      visual.sparks.dispose();
+      visual.particles.dispose();
+    }
     for (const mesh of [
       ...this.boxMeshes,
       ...this.slickMeshes,

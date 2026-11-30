@@ -927,6 +927,211 @@ export const CONFIG = {
     hudFpsIntervalSec: 0.5,
   },
 
+  /**
+   * Graphics quality presets (PLAN.md §7 M15): Low drops post-processing,
+   * SSAO and half the particles and uses small shadow maps; Medium keeps
+   * post-processing without SSAO; High adds SSAO. The choice persists via
+   * render/graphicsSettings.ts.
+   */
+  graphics: {
+    defaultQuality: 'medium',
+    /** ACES filmic exposure applied by the renderer (M15). */
+    toneMappingExposure: 1.05,
+    presets: {
+      low: {
+        postFx: false,
+        ssao: false,
+        bloom: false,
+        shadowMapSize: 1024,
+        particleScale: 0.5,
+        maxPixelRatio: 1.5,
+        anisotropy: 1,
+        /** Albedo maps only: no normal/roughness maps (software GL aid). */
+        textureDetail: 'albedo',
+      },
+      medium: {
+        postFx: true,
+        ssao: false,
+        bloom: true,
+        shadowMapSize: 2048,
+        particleScale: 1,
+        maxPixelRatio: 2,
+        anisotropy: 4,
+        textureDetail: 'full',
+      },
+      high: {
+        postFx: true,
+        ssao: true,
+        bloom: true,
+        shadowMapSize: 2048,
+        particleScale: 1,
+        maxPixelRatio: 2,
+        anisotropy: 8,
+        textureDetail: 'full',
+      },
+    },
+    /** UnrealBloomPass strength per track theme (0 disables the pass). */
+    bloomStrength: { day: 0.25, night: 0.9 },
+    /** GTAO radius/distance scale relative to world units. */
+    ssaoRadius: 0.5,
+    /**
+     * Scene.environmentIntensity when an HDRI environment is active. The
+     * flat hemi/ambient fill lights are dialed back in return (Renderer
+     * setTheme), keeping the total close to the tuned M13 look.
+     */
+    environmentIntensity: { day: 0.9, night: 0.6 },
+    /**
+     * How far a surface tint is pulled toward white before multiplying
+     * the texture albedo (M15): the flat theme colours are full-value,
+     * textures are ~50% grey, so an untinted multiply would double-darken.
+     */
+    textureTintLerp: 0.55,
+    /** Road texture tiles across the ribbon width (along = arc/4 in uv). */
+    roadCrossTiles: 2,
+    /** World units per ground-plane texture tile. */
+    groundTileUnits: 12,
+    /**
+     * Exponential-fog calibration (M15): the density is chosen so the fog
+     * factor reaches ~95% at each theme's fogFar (exp(-k²)=0.05).
+     */
+    fogVisibility: 1.73,
+    /**
+     * Heat haze (Dune Canyon, M15 Phase D): a subtle screen-space
+     * distortion pass. Amplitude is in UV units, masked to the horizon
+     * band where hot air would shimmer; frequency/velocity shape the
+     * wobble. 0 amplitude disables the pass.
+     */
+    heatHaze: {
+      amplitudeUv: 0.0016,
+      frequency: 9,
+      speed: 0.7,
+      /** Vertical mask: full effect below this screen fraction. */
+      maskTop: 0.55,
+      maskFalloff: 0.25,
+    },
+    /**
+     * Radial blur during a boost (M15 Phase D): samples are taken along
+     * the screen-centre ray; strength ramps with the boost state (0-1)
+     * managed by the race view, capped here.
+     */
+    boostBlur: {
+      maxStrength: 0.55,
+      samples: 8,
+    },
+  },
+
+  /**
+   * Ambient particle systems (M15 Phase D, PLAN.md §7 M15): off-road
+   * dust behind karts, boost exhaust flames, and ambient sand drifting
+   * in the air on the desert track. All rates/counts are halved on the
+   * Low preset via the quality preset's particleScale.
+   */
+  particles: {
+    /** Off-road dust: emission rate per second per kart while off-road. */
+    dustRatePerSec: 55,
+    /** Dust particle lifetime (s) and rise speed (u/s). */
+    dustLifeSec: 0.9,
+    dustRiseSpeed: 1.1,
+    /** Dust billboards grow from start to end scale (u) over their life. */
+    dustStartScale: 0.5,
+    dustEndScale: 2.1,
+    /** Dust opacity at spawn (fades to 0 with life). */
+    dustOpacity: 0.4,
+    /** Dust tint per scenery style; styles without an entry emit none. */
+    dustColors: {
+      forest: 0x8a6f4a,
+      desert: 0xd8b878,
+    },
+    /** Boost exhaust flames: rate per second while boosting. */
+    flameRatePerSec: 90,
+    /** Flame particle lifetime (s) and backwards speed (u/s). */
+    flameLifeSec: 0.28,
+    flameSpeed: 6,
+    /** Flame billboard scale (u) and colour (tinted toward the livery). */
+    flameScale: 0.55,
+    flameColor: 0xffa040,
+    /**
+     * Ambient sand (desert): particle count in the drifting field and
+     * its extents (u) around the camera. 0 count disables.
+     */
+    ambientSandCount: 220,
+    ambientSandRadius: 55,
+    ambientSandHeight: 14,
+    /** Ambient sand drift direction/speed (u/s) and particle size (px). */
+    ambientSandSpeed: 7,
+    ambientSandSize: 1.6,
+  },
+
+  /**
+   * Level of detail (M15 Phase D): big landmark props swap to a flat
+   * impostor box beyond `near` units from the camera; scenery/flora stay
+   * instanced with frustum culling instead (documented in DECISIONS.md).
+   */
+  lod: {
+    /** Distance (u) at which landmark impostors take over. */
+    landmarkNear: 170,
+  },
+
+  /**
+   * Heightmap terrain around ground tracks (PLAN.md §7 M15). Terrain is
+   * flat within `flatRadius` of every route's centre line - beyond the
+   * reach of props, flora, landmarks and bridge pillars, so every M8-M13
+   * placement seam stays valid - and rises into hills beyond it. Deck
+   * tracks (Neon Skyway) keep their flat plane far below the skyway.
+   */
+  terrain: {
+    /** Plane subdivisions per side (grid is groundSize x groundSize). */
+    segments: 128,
+    /** Flat half-width around every centre line (units of lateral distance). */
+    flatRadius: 46,
+    /** Distance over which hills ramp up after the flat band. */
+    rampUnits: 34,
+    /** Distance over which the far-field amplitude cap lifts. */
+    farUnits: 160,
+    /** Peak hill height by scenery style (before the soft cap). */
+    amplitude: { forest: 18, desert: 26 },
+    /** Width of the dusty shoulder blend at the flat band's inner edge. */
+    shoulderWidth: 20,
+    /** Terrain normal.y thresholds where rock takes over from the base set
+     *  (flat -> steep); slopes steeper than the second value are all rock. */
+    rockSlope: [0.94, 0.72],
+    /** Altitude (fraction of the amplitude) where rock starts appearing. */
+    rockAltitude: 0.6,
+  },
+
+  /**
+   * Committed asset bundle (PLAN.md §7 M15): everything under
+   * public/assets/, built by scripts/process-assets.mjs and recorded in
+   * ASSETS.md. Paths are relative to the document base; the library in
+   * render/assets.ts probes manifest.json and falls back to the
+   * procedural graphics when any of this is missing.
+   */
+  assets: {
+    basePath: 'assets',
+    /**
+     * Wheel radius of the committed Kenney car-kit karts (measured on the
+     * processed GLBs). The glTF body path scales each kart so its wheels
+     * match the primitive spec's tuned radius, keeping ride height.
+     */
+    kartWheelRadius: 0.2098,
+    /** Per-track environment HDRIs (PMREM input). */
+    hdriByTrack: {
+      'meadow-loop': 'hdri/meadow-loop.hdr',
+      'dune-canyon': 'hdri/dune-canyon.hdr',
+      'neon-skyway': 'hdri/neon-skyway.hdr',
+    },
+    /** Surface texture sets by material name (see render/materials.ts). */
+    textureSets: ['asphalt', 'grass', 'sand', 'rock', 'concrete', 'snow'],
+    /**
+     * Weight of the idle clip blended over the `drive` pose while racing
+     * (the Kenney drive clip is a two-keyframe hold, not a loop).
+     */
+    driverIdleBlend: 0.35,
+    /** Vendored Basis transcoder (no runtime internet access; the meshopt
+     *  decoder is bundled from the meshoptimizer npm package instead). */
+    basisTranscoderPath: 'libs/basis/',
+  },
+
   /** Instanced roadside scenery (PLAN.md §7 M8; track/scenery.ts + render). */
   scenery: {
     /** Placement attempts per track (rejection-sampled to clear the road). */

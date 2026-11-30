@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "generated": "2026-11-29T23:07:16.545Z",
+  "models": {
+    "characters": [
+      "rookie",
+      "volt",
+      "pepper",
+      "mika",
+      "juniper",
+      "zed",
+      "bolt",
+      "rusty"
+    ],
+    "karts": [
+      "classic",
+      "dart",
+      "bruiser",
+      "drifter"
+    ],
+    "scenery": {
+      "meadow": [
+        "tree_default",
+        "tree_detailed",
+        "tree_oak",
+        "tree_cone",
+        "tree_cone_dark",
+        "plant_bush",
+        "rock_largeA",
+        "rock_largeB",
+        "rock_largeC",
+        "rock_smallA",
+        "rock_smallB",
+        "rock_smallFlatA",
+        "bridge_stone",
+        "bridge_wood"
+      ],
+      "dune": [
+        "cactus_short",
+        "cactus_tall",
+        "cliff_block_rock",
+        "cliff_blockHalf_rock",
+        "cliff_blockQuarter_rock",
+        "cliff_blockSlope_rock",
+        "cliff_blockSlopeWalls_rock",
+        "cliff_cave_rock",
+        "rock_largeD",
+        "rock_largeE",
+        "rock_smallD",
+        "rock_smallE",
+        "rock_smallFlatB",
+        "tree_palm",
+        "tree_palmBend"
+      ],
+      "neon": [
+        "building-a",
+        "building-c",
+        "building-e",
+        "building-g",
+        "building-skyscraper-a",
+        "building-skyscraper-b",
+        "building-skyscraper-c",
+        "low-detail-building-a",
+        "low-detail-building-b",
+        "low-detail-building-c",
+        "low-detail-building-d",
+        "low-detail-building-wide-a",
+        "low-detail-building-wide-b",
+        "detail-awning",
+        "detail-parasol-a"
+      ],
+      "racing": [
+        "bannerTowerGreen",
+        "bannerTowerRed",
+        "barrierRed",
+        "barrierWhite",
+        "billboard",
+        "billboardLow",
+        "flagCheckers",
+        "flagCheckersSmall",
+        "grandStand",
+        "grandStandCovered",
+        "lightPostLarge",
+        "lightPostModern",
+        "overhead",
+        "overheadLights",
+        "overheadRound",
+        "pylon",
+        "rail",
+        "tent",
+        "tentClosed",
+        "fenceStraight",
+        "fenceCurved"
+      ]
+    }
+  }
+}
