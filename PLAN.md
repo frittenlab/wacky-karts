@@ -690,6 +690,27 @@ Goal: a rich, textured look in the spirit of Tux Racer and newer kart racers, re
 
 **Done when:** every gate passes, `ASSETS.md` lists every committed asset with a CC0 licence, all three tracks use the new graphics, the Low/Medium/High settings work, no console errors appear during a full GP, the procedural fallback still works when the asset files are missing, and the M9 debug overlay still lines up with the new graphics.
 
+### M16: Play-test fixes and visual polish
+
+Neon Skyway lights are far too bright, and colours look washed out on all tracks. Check the colour pipeline: renderer.outputColorSpace is sRGB; colour and albedo textures (and canvas textures) are SRGBColorSpace, while normal and roughness maps stay linear; tone mapping and the colour-space conversion happen exactly once (with EffectComposer that means an OutputPass at the end, and no double conversion); tone-mapping exposure per track. On Neon, reduce emissive intensity and the bloom strength/threshold, so only the neon edges and signs glow, not whole surfaces. Expose exposure and bloom per track in config.ts. Add a test that every colour texture is tagged sRGB and every data texture linear.
+Racer name labels (e.g. "Rusty") stay visible in the menus after leaving a race. Every race-only DOM element (name labels, HUD, overlays) must be removed or hidden when a race ends, is quit, or restarts. Add a Playwright DOM test: after quitting a race to the menu, and after finishing one, no race-only element is visible.
+From the review: M-2 (F4 dev-only, or behind ?debug), M-4 (logging only in dev), M-23 (draw the minimap track once to an offscreen canvas), M-24 (snap the shadow camera to texels against shimmer).
+**Done when:** all gates pass, the sRGB/linear texture test and the Playwright DOM test pass, the per-track exposure and bloom values are in `config.ts`, and the human confirms in a test drive that Neon Skyway is no longer glaring and colours look saturated on all three tracks.
+
+### M17: Test integrity
+
+I-2: extract a headless RaceSim (track setup plus one step(dt, inputs)) from Game into src/race/; Game and all simulation tests use it; no test re-implements the tick.
+I-3: make the containment check route-aware with ±1 neighbour, use one shared wall-tolerance constant, and fix the ground clamp's hysteresis instead of widening the check.
+M-15: a second balance pass with drift enabled. M-19: compute the track layout once and pass it to physics and rendering. M-21: remove dead exports and move testOval to tests/fixtures/.
+Done when: the same tests pass against the shared RaceSim, and a deliberately injected fork-surface bug is caught by the containment check.
+
+### M18: Performance and load time
+
+I-4: load and process the HDRI per track on track select, dispose the others, and shrink the HDRIs to 1K.
+I-5: chunk instanced scenery per track segment so culling works; no shadows for far-away or small props and the drivers.
+M-6 (one Basis transcoder), M-22 (no MSAA plus FXAA together), M-25 (dynamic import for loaders and post-processing), M-20 (split config.ts into sim and render).
+Done when: first load transfers less than half as much as before, and the frame time on Medium and High improves measurably in a real browser (the human checks this).
+
 ---
 
 ## 8. Working rules for the agent
@@ -721,3 +742,6 @@ Goal: a rich, textured look in the spirit of Tux Racer and newer kart racers, re
 - [x] M13 Scenery, sky, banners and rename to Wacky Karts
 - [x] M14 Characters and karts
 - [x] M15 Graphics upgrade
+- [ ] M16 Play-test fixes and visual polish
+- [ ] M17 Test integrity
+- [ ] M18 Performance and load time
