@@ -1,11 +1,13 @@
 # Wacky Karts CI (PLAN.md §5.4, §6 quality gates, §2 deployment).
 #
 # Gates and the fast unit tests run on every push and pull request. The slow
-# AI simulation tests (~9 min) and the image push run only on pushes to main
-# and v* tags; pull requests build the image but never push it. The image job
-# treats a skipped test-sim (off main/tags) the same as green, and its
-# metadata step keeps the semver flavor from auto-tagging latest on v*
-# releases (latest is main-only, via the explicit raw tag). All third-party
+# AI simulation tests (~9 min) run only on pushes to main and v* tags. The
+# image is built and pushed only on pushes to main, dev and v* tags; other
+# branches and pull requests build no image. The image job treats a skipped
+# test-sim (dev) the same as green, and its metadata step keeps the semver
+# flavor from auto-tagging latest on v* releases (latest is main-only, via
+# the explicit raw tag). Trivy scans a locally loaded build before the
+# push. All third-party
 # actions are pinned to full commit SHAs with the version in a trailing
 # comment; base image and tool versions match the local Makefile gates and
 # deploy/Dockerfile.
@@ -89,8 +91,14 @@ jobs:
   image:
     name: build and push image
     needs: [gates, test-fast, test-sim]
+    # Only pushes to main, dev and v* tags build an image; other branches and
+    # pull requests stop after the gates and tests.
     if: >-
       !cancelled() &&
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' ||
+       github.ref == 'refs/heads/dev' ||
+       startsWith(github.ref, 'refs/tags/v')) &&
       needs.gates.result == 'success' &&
       needs.test-fast.result == 'success' &&
       needs.test-sim.result != 'failure'
@@ -105,7 +113,6 @@ jobs:
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -126,29 +133,36 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.licenses=MIT
             org.opencontainers.image.description=A single-player 3D browser kart racer served as static files
-      - name: Build (push on every push event; PRs only build)
-        id: build
+      # Scan before anything is pushed: a critical finding stops the job here,
+      # so no tag (1.2.3, latest, sha-*) ever points at a failing image. The
+      # docker driver can only load one platform, so the scan covers amd64;
+      # arm64 shares the same Alpine package set.
+      - name: Build amd64 image locally for scanning
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          platforms: linux/amd64
+          load: true
+          tags: wacky-karts:scan
           cache-from: type=gha
-          cache-to: type=gha,mode=max
       - name: Trivy scan (fails on critical vulnerabilities)
-        if: github.event_name != 'pull_request'
-        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
-        env:
-          TRIVY_USERNAME: ${{ github.actor }}
-          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          # Scan exactly what was pushed, by digest.
-          image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          image-ref: wacky-karts:scan
           scanners: vuln
           severity: CRITICAL
           ignore-unfixed: true
           format: table
           exit-code: '1'
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

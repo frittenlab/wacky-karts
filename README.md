@@ -63,8 +63,9 @@ make image-test    # run the image and check /healthz + /
 ```
 
 CI runs the same gates on every push and pull request, plus the slow
-simulation tests and a multi-arch image build on main and version tags
-(see the badge at the top).
+simulation tests on main and version tags. A multi-arch image is built and
+pushed only for pushes to main, dev and version tags (see the badge at the
+top).
 
 ## Controls
 
@@ -167,7 +168,7 @@ curl http://localhost:8080/healthz   # -> ok
 ### Run the published image
 
 CI publishes the image to `ghcr.io/frittenlab/wacky-karts`: a `sha-<short>`
-tag on every build, `latest` on main, and `1.2.3` / `1.2` semver tags when a
+tag on every build (pushes to main, dev and `v*` tags), `latest` on main, and `1.2.3` / `1.2` semver tags when a
 `v*` git tag is pushed. The package is linked to this repository via its
 `org.opencontainers.image.source` label.
 
