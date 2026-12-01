@@ -33,6 +33,29 @@ route:
     enabled: true
     insecureEdgeTerminationPolicy: Redirect
 
+# Gateway API HTTPRoute attached to an existing Gateway (the chart does not
+# create the Gateway). Independent from ingress/route (use any combination).
+# Requires the Gateway API CRDs (gateway.networking.k8s.io/v1) in the cluster.
+httpRoute:
+  enabled: false
+  annotations: {}
+  # One or more existing Gateways (and optionally a listener) to attach to.
+  # The Gateway's listener must allow routes from this namespace
+  # (allowedRoutes.namespaces).
+  parentRefs:
+    - name: my-gateway
+      namespace: gateway-system
+      # sectionName: https
+  # Empty list = match any hostname the listener accepts.
+  hostnames:
+    - wacky-karts.example.com
+  matches:
+    - path:
+        type: PathPrefix
+        value: /
+  # Optional HTTPRoute filters (e.g. RequestHeaderModifier).
+  filters: []
+
 autoscaling:
   enabled: false
   minReplicas: 1
