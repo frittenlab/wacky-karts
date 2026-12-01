@@ -354,6 +354,25 @@ export class RaceView {
     this.chaseCamera.snapBehind(state);
   }
 
+  /**
+   * Dev-only glare-test hook: reset the presentation clock to zero. The
+   * night sky's sweeping searchlights, orbiting flying cars and flora
+   * sway all key off this clock, so freezing it before a sampled render
+   * keeps tests/e2e/glare.spec.ts deterministic regardless of how much
+   * paused wall-clock time passed between samples.
+   */
+  debugResetClock(): void {
+    this.clock = 0;
+  }
+
+  /**
+   * Dev-only glare-test hook: forward to Renderer.readFramePixels (see
+   * there for the same-task requirement).
+   */
+  readFramePixels(): { width: number; height: number; rgba: Uint8Array } {
+    return this.renderer.readFramePixels();
+  }
+
   /** F4: toggle the M9 debug overlay. Returns the new visibility. */
   toggleDebug(): boolean {
     if (!this.debug) return false;
@@ -566,7 +585,7 @@ export class RaceView {
 
     const s = player.renderState(alpha);
     this.renderer.updateShadowTarget(s.x, s.z);
-    this.renderer.updateFollowLight(s.x, s.y, s.z);
+    this.renderer.updateFollowLight(s.x, s.y, s.z, s.heading);
     this.chaseCamera.update(frameDt, s, lookBack, player.falling);
 
     // FOV widens slightly during a boost (PLAN.md §4.9), and the Phase D

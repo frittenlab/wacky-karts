@@ -384,9 +384,36 @@ export class Renderer {
     this.blurPass.enabled = clamped > 0.003;
   }
 
-  /** Move the night player light above the given position (M9). */
-  updateFollowLight(x: number, y: number, z: number): void {
-    this.followLight.position.set(x, y + CONFIG.renderer.followLightHeight, z);
+  /**
+   * Move the night player light behind/above the given kart position
+   * (M9 readability). M20 glare fix: the light trails `followLightBack`
+   * units behind the kart along its heading - straight above the kart,
+   * its specular hotspot on the road landed dead centre in the driver's
+   * view; behind the kart it falls under the chase camera.
+   */
+  updateFollowLight(x: number, y: number, z: number, heading: number): void {
+    const back = CONFIG.renderer.followLightBack;
+    this.followLight.position.set(
+      x - Math.sin(heading) * back,
+      y + CONFIG.renderer.followLightHeight,
+      z - Math.cos(heading) * back,
+    );
+  }
+
+  /**
+   * Dev-only glare-test hook (tests/e2e/glare.spec.ts): read the final
+   * framebuffer's pixels. Must run in the same task as the render() it
+   * inspects - the drawing buffer is cleared on compositing because the
+   * renderer does not use preserveDrawingBuffer. Rows are bottom-up
+   * (WebGL origin), RGBA, one byte per channel.
+   */
+  readFramePixels(): { width: number; height: number; rgba: Uint8Array } {
+    const gl = this.webgl.getContext();
+    const width = gl.drawingBufferWidth;
+    const height = gl.drawingBufferHeight;
+    const rgba = new Uint8Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+    return { width, height, rgba };
   }
 
   add(object: THREE.Object3D): void {

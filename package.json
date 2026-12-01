@@ -16,7 +16,8 @@
     "test:sim": "vitest run tests/ai-sim.test.ts tests/m12-difficulty.test.ts tests/m14-balance.test.ts tests/tracks-m11.test.ts tests/playtest-m11.test.ts",
     "assets:build": "node scripts/process-assets.mjs",
     "smoke": "playwright test --project=smoke",
-    "smoke:gp": "playwright test --project=gp"
+    "smoke:gp": "playwright test --project=gp",
+    "smoke:glare": "playwright test --project=glare"
   },
   "dependencies": {
     "meshoptimizer": "^1.3.0",

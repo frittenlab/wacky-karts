@@ -410,6 +410,39 @@ export class Game {
   }
 
   /**
+   * Dev-only glare-test hook (M20 play-test fix): park the player kart
+   * at normalized arc position `t` on the current track, snap the chase
+   * camera behind it, synchronously render one frame and return its
+   * pixels for numeric luminance checks (tests/e2e/glare.spec.ts).
+   * Call while paused so the simulation stays frozen; the frame is
+   * rendered and read within this one call because the drawing buffer
+   * does not survive compositing. Never called by game code.
+   */
+  debugGlareFrame(t: number): { width: number; height: number; rgba: Uint8Array } | null {
+    if (!this.spline || !this.raceLoaded) return null;
+    const p = this.spline.getPointAt(((t % 1) + 1) % 1);
+    const heading = Math.atan2(p.tangent.x, p.tangent.z);
+    this.player.resetTo(
+      p.pos.x,
+      p.pos.y,
+      p.pos.z,
+      heading,
+      this.spline.nearest(p.pos.x, p.pos.z).index,
+    );
+    this.view.snapBehind(this.player.renderState(1));
+    // Freeze the sky/flora animation phase first: the searchlight sweep
+    // and flying cars move with the presentation clock, and a sample
+    // taken after different amounts of paused wall-clock time would
+    // otherwise catch them in different positions.
+    this.view.debugResetClock();
+    // A nominal 60 Hz frame dt: advances the sky/animation clocks a
+    // tick without distorting the performance monitor (0 would read as
+    // an instant frame).
+    this.view.render(this.karts, this.player, 1, 1 / 60, false);
+    return this.view.readFramePixels();
+  }
+
+  /**
    * Dev-only hook for the full-GP soak test (M8): hand the player kart to
    * an AI controller so a whole Grand Prix can run unattended in a
    * headless browser. Applies to the current race (if any) and to every
