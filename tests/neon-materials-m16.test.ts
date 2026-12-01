@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { CONFIG } from '../src/config';
+import { CONFIG, trackLookFor } from '../src/config';
 import { buildTrack } from '../src/render/TrackBuilder';
 import { Spline } from '../src/track/spline';
 import { TRACKS } from '../src/track/tracks/index';
@@ -12,6 +12,10 @@ import { TRACKS } from '../src/track/tracks/index';
  * stays below 0.12 (near-black asphalt), the wall faces carry no
  * emissive at all, and the only emissive wall geometry is the thin
  * top-edge strip. Tracks without a look keep the plain theme materials.
+ *
+ * M16 Dune Canyon glare fix: looks are partial - Dune pins only the
+ * off-road (sand) values, so its road/walls stay on the theme materials
+ * while the skirt drops to a darker, fully matte sand.
  *
  * Node environment: the procedural builders only touch the DOM for 2D
  * canvases and guard a null context, so a document stub suffices (same
@@ -103,7 +107,7 @@ beforeAll(() => {
 describe('M16 surface look (Neon Skyway)', () => {
   const neon = TRACKS.find((t) => t.id === 'neon-skyway')!;
 
-  it('road and skirt albedo luminance is below 0.12 and the asphalt is glossy', () => {
+  it('road and skirt albedo luminance is below 0.12 and the asphalt is matte', () => {
     const meshes = collectMeshes(buildTrack(neon, new Spline(neon.points)));
     expect(meshes.road.length).toBeGreaterThan(0);
     expect(meshes.skirt.length).toBeGreaterThan(0);
@@ -111,8 +115,16 @@ describe('M16 surface look (Neon Skyway)', () => {
       const mat = mesh.material as THREE.MeshStandardMaterial;
       expect(luminance(mat.color)).toBeLessThan(0.12);
       if (mesh.name === 'road') {
-        // Low roughness: subtle reflections off the environment.
-        expect(mat.roughness).toBeLessThan(0.5);
+        // M20 glare fix: the M16 gloss (roughness 0.35) read as blinding
+        // glare on the HDRI pipeline; night asphalt stays matte (0.6-0.75,
+        // pinned to the TrackSurfaceLook contract).
+        expect(mat.roughness).toBeGreaterThanOrEqual(0.6);
+        expect(mat.roughness).toBeLessThanOrEqual(0.75);
+        // Dielectric road, and the normal map is dialed down so the
+        // asphalt grain does not ripple like water.
+        expect(mat.metalness).toBe(0);
+        expect(mat.normalScale.x).toBeLessThanOrEqual(0.5);
+        expect(mat.normalScale.y).toBe(mat.normalScale.x);
       }
     }
   });
@@ -144,8 +156,40 @@ describe('M16 surface look (Neon Skyway)', () => {
   });
 });
 
+describe('M16 surface look (Dune Canyon sand)', () => {
+  const dune = TRACKS.find((t) => t.id === 'dune-canyon')!;
+  const look = trackLookFor(dune.id).surface!;
+
+  it('off-road sand is darker and fully matte; the road keeps the theme material', () => {
+    const meshes = collectMeshes(buildTrack(dune, new Spline(dune.points)));
+    expect(meshes.skirt.length).toBeGreaterThan(0);
+    for (const mesh of meshes.skirt) {
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      // The old theme tint (0xc8a05a lerped toward white) sat near 0.84
+      // luminance and glowed in the sun; the pinned sand sits below 0.5.
+      expect(luminance(mat.color)).toBeLessThan(0.5);
+      expect(mat.color.getHex()).toBe(look.groundAlbedo);
+      expect(mat.roughness).toBeGreaterThanOrEqual(look.groundRoughness!);
+    }
+    // Partial look: the road is fine as-is, so it keeps the theme
+    // colour and the default roughness.
+    for (const mesh of meshes.road) {
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      expect(mat.color.getHex()).toBe(dune.theme.roadColor);
+      expect(mat.roughness).toBe(0.95);
+    }
+    // No wall overrides: the walls keep the theme material, and no
+    // emissive edge strip is built.
+    expect(meshes.wallEdges).toHaveLength(0);
+    for (const face of meshes.wallFaces) {
+      const mat = face.material as THREE.MeshStandardMaterial;
+      expect(mat.color.getHex()).toBe(dune.theme.wallColor);
+    }
+  });
+});
+
 describe('M16 surface look fallback (theme-only tracks)', () => {
-  for (const def of TRACKS.filter((t) => t.id !== 'neon-skyway')) {
+  for (const def of TRACKS.filter((t) => !trackLookFor(t.id).surface)) {
     it(`${def.id} keeps the plain theme materials`, () => {
       const meshes = collectMeshes(buildTrack(def, new Spline(def.points)));
       expect(meshes.wallEdges).toHaveLength(0);

@@ -3,6 +3,7 @@ import { CONFIG } from '../config';
 import { hash01, planFarScenery } from '../track/farScenery';
 import type { Spline } from '../track/spline';
 import { makeCanvasTexture } from './canvasTexture';
+import { softSpriteTexture } from './particles';
 import type { SceneryStyle, TrackTheme } from '../track/TrackDef';
 
 /**
@@ -167,6 +168,9 @@ export function createSky(
       track(
         new THREE.PointsMaterial({
           color: 0xdde6ff,
+          // M16 particle fix: soft radial sprite like every other
+          // particle material (no untextured square stars).
+          map: softSpriteTexture(),
           size: 2.2,
           sizeAttenuation: true,
           fog: false,

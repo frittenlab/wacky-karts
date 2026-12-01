@@ -1,10 +1,14 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
+import { softSpriteTexture } from './particles';
 
 /**
  * Drift sparks (PLAN.md §4.9): a pooled particle system behind one kart.
  * Sparks appear from mini-turbo level 1 and take the level's colour
  * (cyan / amber / magenta). Rendering only - no gameplay state.
+ *
+ * M16 particle fix: sparks sample the shared soft radial sprite like
+ * every other particle (they used to draw as tiny hard squares).
  */
 export class DriftSparks {
   private readonly positions: Float32Array;
@@ -28,6 +32,7 @@ export class DriftSparks {
     geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
     const material = new THREE.PointsMaterial({
       color: CONFIG.drift.sparkColors[0],
+      map: softSpriteTexture(),
       size: 0.32,
       transparent: true,
       opacity: 0.95,

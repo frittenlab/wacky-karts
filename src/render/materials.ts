@@ -133,26 +133,41 @@ export function createTrackSurfaces(
   const road = assets?.textureSet(roadSet);
   const ground = groundSet ? assets?.textureSet(groundSet) : null;
   const g = CONFIG.graphics;
-  // M16 surface look: a track carrying one (Neon Skyway) overrides the
-  // road/skirt albedo and roughness. The tint skips the white lerp: that
-  // exists to keep full-value theme colours from double-darkening against
-  // the ~50% grey textures, and a deliberately dark albedo must not be
-  // lifted back up.
   const look = trackLookFor(def.id).surface;
+  // M16 surface look: a track carrying one can override the road and/or
+  // the off-road albedo and roughness. The tints skip the white lerp:
+  // that exists to keep full-value theme colours from double-darkening
+  // against the ~50% grey textures, and a deliberately dark albedo must
+  // not be lifted back up. A partial look (Dune's ground-only one)
+  // leaves the road on the plain theme tint.
   const roadAlbedo = look?.roadAlbedo ?? theme.roadColor;
-  const roadTint = look ? new THREE.Color(roadAlbedo) : tintOf(roadAlbedo);
+  const roadTint = look?.roadAlbedo ? new THREE.Color(roadAlbedo) : tintOf(roadAlbedo);
   const roadRoughness = look?.roadRoughness ?? 0.95;
+  // M20 glare fix: surface looks can also pin the normal-map strength
+  // (full-strength asphalt normals rippled like water under the night
+  // follow light) and metalness (asphalt is a dielectric).
+  const roadNormalScale = look?.roadNormalScale ?? 1;
+  const roadMetalness = look?.roadMetalness ?? 0;
+  const roadParams = {
+    roughness: roadRoughness,
+    metalness: roadMetalness,
+    normalScale: new THREE.Vector2(roadNormalScale, roadNormalScale),
+    side: THREE.DoubleSide,
+  };
+  // M16 Dune glare fix: the off-road skirt/ground can carry their own
+  // (darker, fully matte) albedo; without a look they keep the theme
+  // ground colour and its white lerp.
+  const groundAlbedo = look?.groundAlbedo ?? theme.groundColor;
+  const groundTint = look?.groundAlbedo ? new THREE.Color(groundAlbedo) : tintOf(groundAlbedo);
+  const groundRoughness = look?.groundRoughness ?? 1;
+  const groundParams = { roughness: groundRoughness, side: THREE.DoubleSide };
 
   return {
     road: road
-      ? texturedStandard(road, roadTint, 1, g.roadCrossTiles, preset, {
-          roughness: roadRoughness,
-          side: THREE.DoubleSide,
-        })
+      ? texturedStandard(road, roadTint, 1, g.roadCrossTiles, preset, roadParams)
       : new THREE.MeshStandardMaterial({
           color: roadAlbedo,
-          roughness: roadRoughness,
-          side: THREE.DoubleSide,
+          ...roadParams,
         }),
     // Curbs keep their vertex-color stripes; the asphalt/concrete map just
     // adds grain (white tint so the stripe colours stay full-value).
@@ -172,10 +187,7 @@ export function createTrackSurfaces(
           emissiveIntensity: theme.night ? CONFIG.markings.nightCurbGlow : 0,
         }),
     skirt: ground
-      ? texturedStandard(ground, tintOf(theme.groundColor), 1, 1, preset, {
-          roughness: 1,
-          side: THREE.DoubleSide,
-        })
+      ? texturedStandard(ground, groundTint, 1, 1, preset, groundParams)
       : road
         ? texturedStandard(road, roadTint, 1, 1, preset, {
             roughness: 1,
@@ -183,19 +195,20 @@ export function createTrackSurfaces(
           })
         : new THREE.MeshStandardMaterial({
             // Deck shoulders follow the road look (M16): the same dark
-            // asphalt on Neon, the theme road colour elsewhere.
-            color: surface.kind === 'ground' ? theme.groundColor : roadAlbedo,
-            roughness: 1,
+            // asphalt on Neon, the theme road colour elsewhere. Ground
+            // tracks use the (possibly look-overridden) ground albedo.
+            color: surface.kind === 'ground' ? groundAlbedo : roadAlbedo,
+            roughness: groundRoughness,
             side: THREE.DoubleSide,
           }),
     ground: ground
       ? texturedStandard(
           ground,
-          tintOf(theme.groundColor),
+          groundTint,
           CONFIG.track.groundSize / g.groundTileUnits,
           CONFIG.track.groundSize / g.groundTileUnits,
           preset,
-          { roughness: 1 },
+          { roughness: groundRoughness },
         )
       : null,
   };

@@ -498,12 +498,16 @@ function buildRoadway(
 
   // Road (banked: exactly the plane kart physics drives on).
   // M15: a textured PBR material when the asset bundle is present,
-  // otherwise the flat theme colour (identical to M14).
+  // otherwise the flat theme colour (identical to M14). M20: the
+  // fallback honours the surface look's metalness/normalScale so the
+  // no-asset path matches createTrackSurfaces' road material.
   const roadMat =
     surfaces?.road ??
     new THREE.MeshStandardMaterial({
       color: look?.roadAlbedo ?? theme.roadColor,
       roughness: look?.roadRoughness ?? 0.95,
+      metalness: look?.roadMetalness ?? 0,
+      normalScale: new THREE.Vector2(look?.roadNormalScale ?? 1, look?.roadNormalScale ?? 1),
       side: THREE.DoubleSide,
     });
   const road = buildRibbon(
@@ -527,9 +531,13 @@ function buildRoadway(
     surfaces?.skirt ??
     new THREE.MeshStandardMaterial({
       // Deck shoulders follow the road look (M16): dark asphalt on
-      // Neon, the theme road colour elsewhere.
-      color: surface.kind === 'ground' ? theme.groundColor : (look?.roadAlbedo ?? theme.roadColor),
-      roughness: 1,
+      // Neon, the theme road colour elsewhere. Ground tracks use the
+      // (possibly look-overridden, M16 Dune glare fix) ground albedo.
+      color:
+        surface.kind === 'ground'
+          ? (look?.groundAlbedo ?? theme.groundColor)
+          : (look?.roadAlbedo ?? theme.roadColor),
+      roughness: look?.groundRoughness ?? 1,
       side: THREE.DoubleSide,
     });
   const cw = CONFIG.track.curbWidth;
@@ -624,21 +632,26 @@ function buildRoadway(
     color: look?.wallAlbedo ?? theme.wallColor,
     roughness: 0.9,
     side: THREE.DoubleSide,
-    emissive: !look && theme.night ? theme.accentColor : 0x000000,
-    emissiveIntensity: !look && theme.night ? CONFIG.markings.nightWallGlow : 0,
+    // The theme glow only applies when the look does not pin the wall
+    // albedo (a look that does - Neon - wants dark non-emissive faces;
+    // a partial look - Dune's ground-only one - keeps the theme walls).
+    emissive: look?.wallAlbedo === undefined && theme.night ? theme.accentColor : 0x000000,
+    emissiveIntensity:
+      look?.wallAlbedo === undefined && theme.night ? CONFIG.markings.nightWallGlow : 0,
   });
-  const wallEdge = look
-    ? {
-        material: new THREE.MeshStandardMaterial({
-          color: look.wallEdgeEmissive,
-          emissive: look.wallEdgeEmissive,
-          emissiveIntensity: look.wallEdgeIntensity,
-          roughness: 0.4,
-          side: THREE.DoubleSide,
-        }),
-        widthU: CONFIG.markings.wallEdgeStripWidthU,
-      }
-    : undefined;
+  const wallEdge =
+    look?.wallEdgeEmissive !== undefined
+      ? {
+          material: new THREE.MeshStandardMaterial({
+            color: look.wallEdgeEmissive,
+            emissive: look.wallEdgeEmissive,
+            emissiveIntensity: look.wallEdgeIntensity ?? 0,
+            roughness: 0.4,
+            side: THREE.DoubleSide,
+          }),
+          widthU: CONFIG.markings.wallEdgeStripWidthU,
+        }
+      : undefined;
   const wallBlocked: CrossingCutFn = (x, z, yLo, yHi, roadY) =>
     (onOtherRoad?.(x, z) ?? false) ||
     cuts(x, z, yLo, yHi, roadY) ||
@@ -1116,6 +1129,9 @@ export function buildTrack(
   const surfaces: TrackSurfaces | undefined = ctx
     ? createTrackSurfaces(def, ctx.assets, ctx.preset)
     : undefined;
+  // M16 surface look (per-track road/wall/off-road overrides) for every
+  // route; hoisted so the flat ground-plane fallback below honours it.
+  const surfaceLook = trackLookFor(def.id).surface;
 
   // Ground. Ground tracks sit their terrain plane at the off-road surface
   // height (M9); deck tracks keep the plane far below the skyway. Shared
@@ -1162,7 +1178,10 @@ export function buildTrack(
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(CONFIG.track.groundSize, CONFIG.track.groundSize),
       surfaces?.ground ??
-        new THREE.MeshStandardMaterial({ color: theme.groundColor, roughness: 1 }),
+        new THREE.MeshStandardMaterial({
+          color: surfaceLook?.groundAlbedo ?? theme.groundColor,
+          roughness: surfaceLook?.groundRoughness ?? 1,
+        }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = groundY;
@@ -1175,8 +1194,7 @@ export function buildTrack(
   const cuts = makeCrossingCuts(routes);
 
   // Main roadway (banked since M11). The M16 surface look (per-track
-  // road/wall overrides) rides along for every route.
-  const surfaceLook = trackLookFor(def.id).surface;
+  // road/wall/off-road overrides) rides along for every route.
   group.add(
     buildRoadway(
       spline,

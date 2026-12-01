@@ -187,7 +187,10 @@ function build(): TrackDef {
     theme: {
       skyColor: 0xf0c896,
       fogNear: 60,
-      fogFar: 380,
+      // M16 Dune glare fix: was 380 - the FogExp2 density that produced
+      // put the whole canyon under a heavy sepia haze; pushing the far
+      // plane out thins it while keeping the horizon blend.
+      fogFar: 560,
       groundColor: 0xc8a05a,
       roadColor: 0x4a4440,
       curbColorA: 0xe07830,

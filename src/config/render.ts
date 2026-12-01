@@ -39,19 +39,65 @@ export interface TrackSurfaceLook {
    * Road albedo override (theme.roadColor when absent). Sits below the
    * luminance the M16 test pins (< 0.12) on purpose.
    */
-  roadAlbedo: number;
-  /** Road roughness override; low reads as glossy (wet) asphalt. */
-  roadRoughness: number;
+  roadAlbedo?: number;
+  /**
+   * Road roughness override. M20 glare fix: kept in the 0.6-0.75 band -
+   * the M16 value of 0.35 read as wet-asphalt glare (a hard specular
+   * hotspot plus an env-map sheen) once the HDRI pipeline landed.
+   */
+  roadRoughness?: number;
+  /**
+   * Road normal-map strength (M20 glare fix): 1.0 rippled like water
+   * under the follow light; ~0.4 keeps the asphalt grain without the
+   * shimmer. Applies only when the quality preset loads normal maps.
+   */
+  roadNormalScale?: number;
+  /** Road metalness: 0 (dielectric asphalt) - metal roads mirror the sky. */
+  roadMetalness?: number;
+  /**
+   * Off-road (runoff skirt + ground plane) albedo override
+   * (theme.groundColor when absent). M16 Dune Canyon glare fix: the
+   * white-lerped theme sand read as a glowing apron beside the road;
+   * a look that sets this skips the lerp, exactly like roadAlbedo.
+   */
+  groundAlbedo?: number;
+  /**
+   * Off-road roughness override (1 = fully matte sand/dirt by default).
+   */
+  groundRoughness?: number;
   /** Wall albedo override (theme.wallColor when absent). */
-  wallAlbedo: number;
+  wallAlbedo?: number;
   /** Wall top-edge emissive strip color (theme accent by convention). */
-  wallEdgeEmissive: number;
+  wallEdgeEmissive?: number;
   /** Wall strip emissive intensity; above the bloom threshold to glow. */
-  wallEdgeIntensity: number;
+  wallEdgeIntensity?: number;
   /** scene.environmentIntensity override for this track. */
-  envMapIntensity: number;
+  envMapIntensity?: number;
   /** Night follow-light intensity override (CONFIG.renderer base). */
-  followLightIntensity: number;
+  followLightIntensity?: number;
+}
+
+/**
+ * Per-track bounds of the headless glare test (see RENDER_CONFIG.glare).
+ * The mean band applies to the road area (lower half) only; the p99 and
+ * near-white caps apply to the road area, the full frame and the
+ * off-road side strips (M16 whole-frame glare fix).
+ */
+export interface GlareTrackBounds {
+  /** Lower-half mean luminance must stay at or above this (not dull). */
+  meanMin: number;
+  /** Lower-half mean luminance must stay at or below this (not washed). */
+  meanMax: number;
+  /** Lower-half 99th-percentile luminance cap (no blinding highlights). */
+  p99Max: number;
+  /** Full-frame 99th-percentile luminance cap (sky, sun, scenery). */
+  fullP99Max: number;
+  /** Full-frame near-white fraction cap. */
+  fullNearWhiteMaxFrac: number;
+  /** Off-road side-strip 99th-percentile luminance cap. */
+  offroadP99Max: number;
+  /** Off-road side-strip near-white fraction cap. */
+  offroadNearWhiteMaxFrac: number;
 }
 
 export const RENDER_CONFIG = {
@@ -116,6 +162,18 @@ export const RENDER_CONFIG = {
     maxPixelRatio: 2,
     /** Player-following point light on night tracks (M9 readability). */
     followLightHeight: 12,
+    /**
+     * M20 glare fix: the light trails this far behind the kart (along
+     * -tangent) instead of hanging straight above it. A light directly
+     * above the kart puts its specular hotspot on the road right in the
+     * driver's view; behind the kart the hotspot falls under/behind the
+     * chase camera. 20u (the chase camera sits 7.5u back, so the light
+     * is ~12.5u behind it) is far enough that the road glint drops below
+     * the frame entirely - the glare probe measured the near-white
+     * fraction at the worst track position falling from 1.5% to 0.3%
+     * (the residue is the neon signs at the horizon).
+     */
+    followLightBack: 20,
     followLightDistance: 55,
     followLightIntensity: 260,
     followLightDecay: 1.6,
@@ -186,22 +244,46 @@ export const RENDER_CONFIG = {
     trackLook: {
       default: { exposure: 1.05, bloomStrength: 0.25, bloomThreshold: 0.95 },
       'meadow-loop': { exposure: 1.0, bloomStrength: 0.2, bloomThreshold: 0.95 },
-      'dune-canyon': { exposure: 1.05, bloomStrength: 0.25, bloomThreshold: 0.95 },
+      // M16 Dune Canyon glare fix (play-test): the sunlit sand apron
+      // glowed near-white, the low sun bloomed hard behind billboards
+      // and the whole scene sat under a sepia haze. Exposure and bloom
+      // strength come down, the threshold rises above the brightest
+      // sunlit sand (only true HDR pixels - the sun disc edge - bloom),
+      // and the surface look drops the sand albedo and the environment
+      // contribution. The road keeps its plain theme material.
+      'dune-canyon': {
+        exposure: 0.9,
+        bloomStrength: 0.14,
+        bloomThreshold: 1.25,
+        surface: {
+          groundAlbedo: 0x8f6b40,
+          groundRoughness: 1,
+          envMapIntensity: 0.75,
+        },
+      },
       'neon-skyway': {
         exposure: 1.0,
-        bloomStrength: 0.45,
-        bloomThreshold: 1.05,
-        // M16 play-test fix: dark glossy asphalt + edge-lit walls (see
+        // M20 glare fix: strength trimmed and the threshold raised above
+        // 1.2 so only true HDR emissives bloom (wall strips at 1.4, neon
+        // signs at ~1.3) while specular road highlights stay under it.
+        bloomStrength: 0.4,
+        bloomThreshold: 1.2,
+        // M16 play-test fix: dark asphalt + edge-lit walls (see
         // TrackSurfaceLook). Albedo luminance ~0.07-0.10 by design; the
         // pink curbs and centre dashes carry the contrast now.
+        // M20 glare fix: the M16 gloss (roughness 0.35, envMap 0.35,
+        // full-strength normal map) blinded on the HDRI pipeline - the
+        // road now reads as matte night asphalt with subtle reflections.
         surface: {
           roadAlbedo: 0x161b26,
-          roadRoughness: 0.35,
+          roadRoughness: 0.68,
+          roadNormalScale: 0.4,
+          roadMetalness: 0,
           wallAlbedo: 0x0d1119,
           wallEdgeEmissive: 0x4dffe0,
           wallEdgeIntensity: 1.4,
-          envMapIntensity: 0.35,
-          followLightIntensity: 120,
+          envMapIntensity: 0.25,
+          followLightIntensity: 70,
         },
       },
     } as Record<string, TrackLook>,
@@ -232,10 +314,12 @@ export const RENDER_CONFIG = {
      * Heat haze (Dune Canyon, M15 Phase D): a subtle screen-space
      * distortion pass. Amplitude is in UV units, masked to the horizon
      * band where hot air would shimmer; frequency/velocity shape the
-     * wobble. 0 amplitude disables the pass.
+     * wobble. 0 amplitude disables the pass. M16 Dune glare fix: the
+     * amplitude came down ~45% - at the old value the shimmer read as
+     * part of the scene's heavy haze.
      */
     heatHaze: {
-      amplitudeUv: 0.0016,
+      amplitudeUv: 0.0009,
       frequency: 9,
       speed: 0.7,
       /** Vertical mask: full effect below this screen fraction. */
@@ -254,14 +338,93 @@ export const RENDER_CONFIG = {
   },
 
   /**
+   * Chase-camera glare calibration (M20 play-test fix): bounds for the
+   * headless luminance test, tests/e2e/glare.spec.ts. That test parks
+   * the player kart at `sampleCount` fixed spline positions per track,
+   * renders one chase-camera frame at each (real WebGL, medium preset
+   * so bloom and normal maps are live) and checks the lower half of the
+   * frame - the road the driver looks at. The bounds are measured, not
+   * guessed: mean keeps day tracks from going dull and night tracks
+   * from washing out, p99 and the near-white fraction catch specular
+   * hotspots and bloom halos large enough to blind.
+   */
+  glare: {
+    /** Fixed spline positions sampled per track (evenly spaced). */
+    sampleCount: 10,
+    /** Luminance (0-1) at which a pixel counts as near-white. */
+    nearWhiteLuma: 0.92,
+    /**
+     * Largest allowed fraction of near-white pixels in the road area
+     * (the lower half of the frame).
+     */
+    maxNearWhiteFrac: 0.01,
+    /**
+     * Off-road sample region (M16 whole-frame glare fix): the outer
+     * `offroadSideFrac` of the columns on each side, down from the top
+     * by `offroadBottomFrac` of the rows - the sand/grass/walls beside
+     * the road, which the lower-half road probe cannot see.
+     */
+    offroadSideFrac: 0.25,
+    offroadBottomFrac: 0.6,
+    tracks: {
+      // Calibrated from measured SwiftShader runs (the console.table in
+      // tests/e2e/glare.spec.ts) with ~10-25% headroom.
+      //
+      // Road area: meadow min mean 0.147 / max mean 0.464 / max p99
+      // 0.898, dune 0.124 / 0.271 / 0.765 (the M16 Dune retune darkened
+      // the sand apron and trimmed exposure, so both the mean band and
+      // p99 came down), neon 0.025 / 0.339 / 0.886 (dark start
+      // straight, bright final curve; the p99 tail is the bloomed
+      // wall-edge strips, by design).
+      //
+      // Whole-frame / off-road (M16): meadow max fullP99 0.792,
+      // fullWhite 0.0027, offP99 0.749, offWhite 0.0015; dune 0.800 /
+      // 0.0013 / 0.831 / 0.0000; neon 0.878 / 0.0018 / 0.882 / 0.0052
+      // (the neon off-road tail is the bloomed wall-edge strips again).
+      'meadow-loop': {
+        meanMin: 0.1,
+        meanMax: 0.5,
+        p99Max: 0.95,
+        fullP99Max: 0.88,
+        fullNearWhiteMaxFrac: 0.006,
+        offroadP99Max: 0.85,
+        offroadNearWhiteMaxFrac: 0.004,
+      },
+      'dune-canyon': {
+        meanMin: 0.1,
+        meanMax: 0.33,
+        p99Max: 0.88,
+        fullP99Max: 0.9,
+        fullNearWhiteMaxFrac: 0.004,
+        offroadP99Max: 0.93,
+        offroadNearWhiteMaxFrac: 0.004,
+      },
+      'neon-skyway': {
+        meanMin: 0.015,
+        meanMax: 0.4,
+        p99Max: 0.91,
+        fullP99Max: 0.97,
+        fullNearWhiteMaxFrac: 0.005,
+        offroadP99Max: 0.97,
+        offroadNearWhiteMaxFrac: 0.01,
+      },
+    } as Record<string, GlareTrackBounds>,
+  },
+
+  /**
    * Ambient particle systems (M15 Phase D, PLAN.md §7 M15): off-road
    * dust behind karts, boost exhaust flames, and ambient sand drifting
    * in the air on the desert track. All rates/counts are halved on the
    * Low preset via the quality preset's particleScale.
    */
   particles: {
-    /** Off-road dust: emission rate per second per kart while off-road. */
+    /**
+     * Off-road dust: emission rate per second per kart while off-road.
+     * dustPoolPerKart/flamePoolPerKart size the per-kart billboard pools
+     * (the M16 particle test pins the batches to these limits).
+     */
     dustRatePerSec: 55,
+    dustPoolPerKart: 28,
     /** Dust particle lifetime (s) and rise speed (u/s). */
     dustLifeSec: 0.9,
     dustRiseSpeed: 1.1,
@@ -277,22 +440,34 @@ export const RENDER_CONFIG = {
     },
     /** Boost exhaust flames: rate per second while boosting. */
     flameRatePerSec: 90,
-    /** Flame particle lifetime (s) and backwards speed (u/s). */
+    /** Flame particle lifetime (s), backwards speed (u/s) and pool size. */
     flameLifeSec: 0.28,
     flameSpeed: 6,
+    flamePoolPerKart: 20,
     /** Flame billboard scale (u) and colour (tinted toward the livery). */
     flameScale: 0.55,
     flameColor: 0xffa040,
     /**
-     * Ambient sand (desert): particle count in the drifting field and
-     * its extents (u) around the camera. 0 count disables.
+     * Hard cap on any particle's point size (px), whatever its world
+     * scale and distance to the camera (M16 particle fix).
      */
-    ambientSandCount: 220,
-    ambientSandRadius: 55,
-    ambientSandHeight: 14,
-    /** Ambient sand drift direction/speed (u/s) and particle size (px). */
-    ambientSandSpeed: 7,
-    ambientSandSize: 1.6,
+    maxPointPx: 128,
+    /**
+     * Ambient sand (desert): M16 particle fix - the old field was 220
+     * untextured 1.6 u squares on a 55 u radius, which read as floating
+     * translucent boxes. Now: far fewer, grain-sized soft sprites that
+     * only exist near the camera (radius) and fade out over the outer
+     * half of the field. 0 count disables.
+     */
+    ambientSandCount: 90,
+    ambientSandRadius: 24,
+    ambientSandHeight: 7,
+    /** Ambient sand drift direction/speed (u/s) and grain size (u). */
+    ambientSandSpeed: 5,
+    ambientSandSize: 0.18,
+    /** Ambient sand sprite opacity and point-size cap (px). */
+    ambientSandOpacity: 0.32,
+    ambientSandMaxPx: 26,
   },
 
   /**

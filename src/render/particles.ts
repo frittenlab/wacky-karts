@@ -17,21 +17,35 @@ import { makeCanvasTexture } from './canvasTexture';
 /** Soft radial sprite shared by every particle system in this module. */
 let spriteTexture: THREE.Texture | null = null;
 
-/** The shared soft-circle sprite (canvas, created once per page). */
-function getSprite(): THREE.Texture {
+/**
+ * Paint the shared soft-circle sprite onto a 64x64 2D context: a radial
+ * white-to-transparent gradient (pure function so the M16 particle test
+ * can pin the softness contract without a real canvas).
+ */
+export function paintSoftSprite(ctx: CanvasRenderingContext2D): void {
+  const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.55, 'rgba(255,255,255,0.45)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+}
+
+/**
+ * The shared soft-circle sprite (canvas, created once per page): a
+ * radial white-to-transparent gradient. Every particle material in the
+ * game must sample this (or an equally soft radial sprite) so particles
+ * render as round fading motes, never untextured square quads - the M16
+ * Dune Canyon play-test caught the ambient sand drawing as floating
+ * translucent boxes. The M16 particle test pins this contract.
+ */
+export function softSpriteTexture(): THREE.Texture {
   if (spriteTexture) return spriteTexture;
   const canvas = document.createElement('canvas');
   canvas.width = 64;
   canvas.height = 64;
   const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
-    grad.addColorStop(0, 'rgba(255,255,255,1)');
-    grad.addColorStop(0.55, 'rgba(255,255,255,0.45)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 64, 64);
-  }
+  if (ctx) paintSoftSprite(ctx);
   const texture = makeCanvasTexture(canvas);
   spriteTexture = texture;
   return texture;
@@ -77,7 +91,7 @@ export class KartParticles {
   ) {
     const p = CONFIG.particles;
     this.dust = new ParticleBatch({
-      count: Math.ceil(28 * particleScale),
+      count: Math.ceil(p.dustPoolPerKart * particleScale),
       startScale: p.dustStartScale,
       endScale: p.dustEndScale,
       color: dustColor ?? 0xffffff,
@@ -94,7 +108,7 @@ export class KartParticles {
     // Boost flame tint: warm orange pulled toward the livery colour.
     const flameTint = new THREE.Color(p.flameColor).lerp(new THREE.Color(liveryColor), 0.4);
     this.flames = new ParticleBatch({
-      count: Math.ceil(20 * particleScale),
+      count: Math.ceil(p.flamePoolPerKart * particleScale),
       startScale: p.flameScale,
       endScale: p.flameScale * 0.3,
       color: flameTint.getHex(),
@@ -182,13 +196,14 @@ class ParticleBatch {
     this.dragPerSec = spec.additive ? 0 : 2.2;
     this.material = new THREE.ShaderMaterial({
       uniforms: {
-        map: { value: getSprite() },
+        map: { value: softSpriteTexture() },
         color: { value: new THREE.Color(spec.color) },
         life: { value: spec.motion.life },
         time: { value: 0 },
         startScale: { value: spec.startScale },
         endScale: { value: spec.endScale },
         opacity: { value: spec.opacity },
+        maxPx: { value: CONFIG.particles.maxPointPx },
       },
       transparent: true,
       depthWrite: false,
@@ -200,6 +215,7 @@ class ParticleBatch {
         uniform float time;
         uniform float startScale;
         uniform float endScale;
+        uniform float maxPx;
         varying float vFade;
         void main() {
           float t = clamp(age / life, 0.0, 1.0);
@@ -210,7 +226,9 @@ class ParticleBatch {
           p.x += sin(time * 6.0 + seed * 40.0) * 0.12 * t;
           p.y += sin(time * 4.0 + seed * 31.0) * 0.08 * t;
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
-          gl_PointSize = scale * 300.0 / -mv.z;
+          // Perspective size attenuation, capped: a kart-length plume
+          // right at the camera must not cover the screen (M16).
+          gl_PointSize = min(scale * 300.0 / -mv.z, maxPx);
           gl_Position = projectionMatrix * mv;
         }
       `,
@@ -299,17 +317,24 @@ class ParticleBatch {
 }
 
 /**
- * Ambient sand drifting through the air (Dune Canyon): a particle field
- * parented to the camera (positions are camera-relative), so the grains
- * surround the player everywhere on the track. Grains blow with the
- * wind and wrap around within the field, so the effect is endless.
+ * Ambient sand drifting through the air (Dune Canyon): a small particle
+ * field parented to the camera (positions are camera-relative), so the
+ * grains surround the player everywhere on the track. Grains blow with
+ * the wind and wrap around within the field, so the effect is endless.
+ *
+ * M16 particle fix: this used a plain PointsMaterial with no map, so
+ * every grain drew as a 1.6 u translucent square - the floating boxes
+ * in the Dune Canyon play-test (they appear on every preset; the Low
+ * preset only halves the count). Now each grain is a small soft radial
+ * sprite with perspective attenuation, a hard pixel cap, distance fade
+ * over the outer half of the (much smaller) field, and depthWrite off.
  */
 export class AmbientSand {
   readonly points: THREE.Points;
   private readonly positions: Float32Array;
   private readonly geometry: THREE.BufferGeometry;
   private readonly radius: number;
-  private readonly material: THREE.PointsMaterial;
+  private readonly material: THREE.ShaderMaterial;
 
   constructor(particleScale: number, sandColor: number) {
     const p = CONFIG.particles;
@@ -323,12 +348,44 @@ export class AmbientSand {
     }
     this.geometry = new THREE.BufferGeometry();
     this.geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
-    this.material = new THREE.PointsMaterial({
-      color: sandColor,
-      size: p.ambientSandSize,
+    this.material = new THREE.ShaderMaterial({
+      uniforms: {
+        map: { value: softSpriteTexture() },
+        color: { value: new THREE.Color(sandColor) },
+        size: { value: p.ambientSandSize },
+        maxPx: { value: p.ambientSandMaxPx },
+        opacity: { value: p.ambientSandOpacity },
+        radius: { value: p.ambientSandRadius },
+      },
       transparent: true,
-      opacity: 0.35,
       depthWrite: false,
+      vertexShader: /* glsl */ `
+        uniform float size;
+        uniform float maxPx;
+        uniform float radius;
+        varying float vAlpha;
+        void main() {
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          // Perspective attenuation with a hard pixel cap: a grain that
+          // drifts right up to the camera stays a mote, not a sheet.
+          gl_PointSize = min(size * 300.0 / -mv.z, maxPx);
+          // Fade out over the outer half of the field so the wrap-around
+          // boundary never pops and only near-camera grains are visible.
+          float d = length(mv.xyz);
+          vAlpha = 1.0 - smoothstep(radius * 0.5, radius, d);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D map;
+        uniform vec3 color;
+        uniform float opacity;
+        varying float vAlpha;
+        void main() {
+          vec4 tex = texture2D(map, gl_PointCoord);
+          gl_FragColor = vec4(color, tex.a * opacity * vAlpha);
+        }
+      `,
     });
     this.points = new THREE.Points(this.geometry, this.material);
     this.points.frustumCulled = false;
