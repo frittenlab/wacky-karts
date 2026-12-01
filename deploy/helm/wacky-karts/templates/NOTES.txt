@@ -18,6 +18,21 @@ Ingress host: {{ .Values.ingress.host }} (class {{ .Values.ingress.className }})
 
 {{- end }}
 
+{{- if .Values.httpRoute.enabled }}
+
+Gateway API HTTPRoute attached to:
+  {{- range .Values.httpRoute.parentRefs }}
+  - {{ .namespace | default $.Release.Namespace }}/{{ .name }}{{ with .sectionName }} (listener {{ . }}){{ end }}
+  {{- end }}
+  {{- range .Values.httpRoute.hostnames }}
+  https://{{ . }}/
+  {{- end }}
+  Check acceptance:
+  kubectl get httproute {{ include "wacky-karts.fullname" . }} -n {{ .Release.Namespace }} \
+    -o jsonpath='{range .status.parents[*]}{.parentRef.name}: {.conditions[?(@.type=="Accepted")].status}{"\n"}{end}'
+
+{{- end }}
+
 Port-forward locally:
 
   kubectl port-forward svc/{{ include "wacky-karts.fullname" . }} 8080:{{ .Values.service.port }} -n {{ .Release.Namespace }}

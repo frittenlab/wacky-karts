@@ -2,5 +2,5 @@ apiVersion: v2
 name: wacky-karts
 description: A single-player 3D browser kart racer served as static files (nginx, non-root).
 type: application
-version: 0.1.2
+version: 0.2.0
 appVersion: '1.0.0'
